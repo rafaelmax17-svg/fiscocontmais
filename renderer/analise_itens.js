@@ -7,7 +7,7 @@
   const rs = (v) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const qt = (v) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 4 });
   const ncmF = (n) => (n && n.length === 8 ? `${n.slice(0, 4)}.${n.slice(4, 6)}.${n.slice(6)}` : n || '—');
-  const S = { cli: null, dom: null, res: null, busy: false, lado: 'ent', aba: '' };
+  const S = { cli: null, dom: null, res: null, busy: false, lado: 'ent', aba: '', gerando: false, gerado: null };
 
   function css() {
     if (document.getElementById('itCss')) return;
@@ -38,7 +38,10 @@
 .it-t.r{background:#fdecea;color:#b42318}.it-t.w{background:#fff4e5;color:#b45309}.it-t.g{background:#e7f8f1;color:#0a8a5f}.it-t.b{background:#e9edfb;color:#3d55c4}
 .it .cli{color:#3d55c4}.it .dom{color:#9a4a00}.it small{color:#8a92b2}.it .ob{color:#9a4a00;font-weight:600;font-size:11.5px;margin-top:4px}
 .it-vz{padding:28px;text-align:center;color:#8a92b2;font-size:13px}.it-scroll{max-height:560px;overflow:auto}
-.it-foot{font-size:11px;color:#8a92b2;margin-top:10px;line-height:1.5}`;
+.it-foot{font-size:11px;color:#8a92b2;margin-top:10px;line-height:1.5}
+.it-gera{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:14px 16px;background:#fff8f2;border-bottom:1px solid #f6dcc7}
+.it-gera b{display:block;font-size:13px}.it-gera .it-bt{padding:11px 18px;white-space:nowrap}
+.it-ok{padding:10px 16px;background:#e7f8f1;color:#0a6b4a;font-size:12.5px}.it-cf{padding:10px 16px;background:#fdecea;color:#b42318;font-size:12.5px}`;
     document.head.appendChild(st);
   }
 
@@ -92,6 +95,24 @@
       <td>${prod(x.cli, 'cli')}</td><td>${prod(x.dom, 'dom')}</td><td>${x.notas}</td>
       <td>${x.status.length ? x.status.map((s) => `<span class="it-t ${s === 'produto trocado' || s.startsWith('vários') || s.startsWith('cliente em') ? 'r' : 'w'}">${e(s)}</span>`).join('') : '<span class="it-t g">ok</span>'}</td></tr>`).join('')}</table>`;
   }
+  function tabCorrecao(c) {
+    const lista = (c && c.produtos) || [];
+    const conf = (c && c.conflitos) || [];
+    if (!lista.length && !conf.length) return '<div class="it-vz">O código e a descrição dos itens de entrada do Domínio já estão iguais aos do cliente.</div>';
+    const acao = { 'novo cadastro': ['b', 'código do cliente cadastrado no 0200'], 'descrição': ['w', 'descrição corrigida no 0200'], 'cadastro refeito': ['r', 'cadastro do código refeito'] };
+    const g = S.gerado;
+    return `<div class="it-gera"><div><b>O SPED do Domínio passa a usar o código e a descrição do cliente nos itens de entrada.</b>
+        <small>${c.itens} itens de nota trocam de código · ${lista.length} produtos · gera um arquivo NOVO, o do Domínio não muda</small></div>
+        <button class="it-bt" id="itCorr" ${S.gerando ? 'disabled' : ''}>${S.gerando ? 'Gerando…' : 'Gerar SPED do Domínio corrigido'}</button></div>
+      ${g ? `<div class="it-ok">✔ Arquivo gerado: <b>${e(g.arquivo)}</b> · ${g.res.itens} itens com o código do cliente${g.res.cadastros_removidos && g.res.cadastros_removidos.length ? ` · ${g.res.cadastros_removidos.length} cadastros sem uso saíram do 0200` : ''} · Bloco 9 recontado.</div>` : ''}
+      ${conf.length ? `<div class="it-cf">${conf.map((x) => `⚠ Código ${e(x.codigo)} não foi alterado: ${e(x.motivo)}${x.notas ? ` (notas ${x.notas.map(e).join(', ')})` : ''}.`).join('<br>')}</div>` : ''}
+      <table><tr><th>No Domínio hoje</th><th>Fica como no cliente</th><th>Itens · notas</th><th>O que muda</th></tr>${lista.map((x) => `<tr>
+      <td>${x.de.map((d) => `<b class="dom">${e(d.cod)}</b> · ${e(d.descr)}<br><small>NCM ${ncmF(d.ncm)}</small>`).join('<br>')}</td>
+      <td><b class="cli">${e(x.para.cod)}</b> · ${e(x.para.descr)}<br><small>NCM ${ncmF(x.para.ncm)}</small></td>
+      <td>${x.itens}<br><small>${x.notas.slice(0, 8).map(e).join(', ')}${x.notas.length > 8 ? '…' : ''}</small></td>
+      <td>${x.trocado ? '<span class="it-t r">produto trocado</span>' : ''}${x.itens ? '<span class="it-t b">código do item na nota</span>' : ''}<span class="it-t ${acao[x.acao][0]}">${acao[x.acao][1]}</span>${x.trocado ? '<div class="ob">NCM, CEST e código ANP (0206) vêm do cadastro do cliente</div>' : ''}</td></tr>`).join('')}</table>`;
+  }
+
   function tabSaidas(lista) {
     if (!lista.length) return '<div class="it-vz">As saídas batem nota a nota.</div>';
     const g = (v) => `${rs(v[0])} · base ${rs(v[1])} · ICMS ${rs(v[2])}`;
@@ -115,6 +136,7 @@
     const nProd = (l) => porProduto(l).length;
     if (S.lado === 'ent') {
       return [
+        ['corr', 'Correção do Domínio', (r.correcao && r.correcao.produtos.length) || 0, () => tabCorrecao(r.correcao)],
         ['trocado', 'Produto trocado', nProd(E.trocado), () => tabProdutos(E.trocado, (x) => `<span class="it-t r">produto trocado</span>${x.cli.ncm !== x.dom.ncm ? '<span class="it-t r">NCM</span>' : ''}`)],
         ['descricao', 'Descrição', nProd(E.descricao), () => tabProdutos(E.descricao, (x) => `<span class="it-t w">${e(x.motivo)}</span>`)],
         ['ncm', 'NCM', nProd(E.ncm), () => tabProdutos(E.ncm, () => '<span class="it-t r">NCM diferente</span>')],
@@ -139,7 +161,7 @@
     if (S.lado === 'ent') {
       return `<div class="it-k">
         <div class="it-kc"><div class="n">${r.itens_entrada.toLocaleString('pt-BR')}</div><div class="l">itens ligados em ${r.notas_entrada} notas</div></div>
-        ${k('trocado', porProduto(E.trocado).length, 'produto trocado')}${k(porProduto(E.ncm).length ? 'ncm' : 'descricao', porProduto(E.ncm).length + porProduto(E.descricao).length, 'descrição ou NCM diferente')}
+        ${k('corr', (S.res.correcao && S.res.correcao.produtos.length) || 0, 'produtos a corrigir no Domínio')}${k(porProduto(E.ncm).length ? 'ncm' : 'descricao', porProduto(E.ncm).length + porProduto(E.descricao).length, 'descrição ou NCM diferente')}
         ${k('trib', r.tributacao, 'itens com CFOP, CST ou ICMS diferente')}${k('faltam', r.faltam_entrada + r.repetidas, 'notas faltando ou repetidas')}</div>`;
     }
     return `<div class="it-k">
@@ -180,6 +202,8 @@
     if (go) go.addEventListener('click', analisar);
     raiz.querySelectorAll('[data-lado]').forEach((b) => b.addEventListener('click', () => { S.lado = b.dataset.lado; S.aba = ''; desenha(); }));
     raiz.querySelectorAll('[data-aba]').forEach((b) => b.addEventListener('click', () => { S.aba = b.dataset.aba; desenha(); }));
+    const corr = document.getElementById('itCorr');
+    if (corr) corr.addEventListener('click', gerar);
   }
 
   async function escolher(qual) {
@@ -192,13 +216,23 @@
 
   async function analisar() {
     if (!S.cli || !S.dom || S.busy) return;
-    S.busy = true; S.res = null; desenha();
+    S.busy = true; S.res = null; S.gerado = null; desenha();
     try {
       const r = await window.fiscocont.itens.analisar({ cliente: S.cli.path, dominio: S.dom.path });
       S.res = r.error ? { erro: r.error } : r.res;
       S.lado = 'ent'; S.aba = '';
     } catch (err) { S.res = { erro: 'Falha na análise: ' + (err.message || err) }; }
     S.busy = false; desenha();
+  }
+
+  async function gerar() {
+    if (S.gerando) return;
+    S.gerando = true; desenha();
+    try {
+      const r = await window.fiscocont.itens.corrigir({ cliente: S.cli.path, dominio: S.dom.path });
+      if (r.error) { if (window.toast) toast(r.error, true); } else if (!r.canceled) S.gerado = r;
+    } catch (err) { if (window.toast) toast('Falha ao gerar: ' + (err.message || err), true); }
+    S.gerando = false; desenha();
   }
 
   window._itensEntrar = desenha;

@@ -4082,6 +4082,24 @@ ipcMain.handle('itens:escolher', (_evt, { qual }) => _adm(async () => {
   if (r.canceled || !r.filePaths[0]) return { canceled: true };
   return { path: r.filePaths[0], nome: path.basename(r.filePaths[0]) };
 }));
+// Gera um SPED NOVO do Domínio com o código e a descrição dos itens de entrada iguais aos do cliente (0200 cadastrado
+// quando falta). O arquivo do Domínio escolhido nunca é alterado.
+ipcMain.handle('itens:corrigir', (_evt, { cliente, dominio }) => _adm(async () => {
+  if (!cliente || !dominio) throw new Error('Selecione os dois arquivos: o SPED do cliente e o SPED do Domínio.');
+  const pad = path.join(path.dirname(dominio), path.basename(dominio).replace(/\.txt$/i, '') + '_corrigido.txt');
+  const r = await dialog.showSaveDialog(mainWindow, { title: 'Salvar o SPED do Domínio corrigido', defaultPath: pad,
+    filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  if (path.resolve(r.filePath).toLowerCase() === path.resolve(dominio).toLowerCase() || path.resolve(r.filePath).toLowerCase() === path.resolve(cliente).toLowerCase()) {
+    throw new Error('Escolha outro nome: o arquivo original não é alterado.');
+  }
+  const json = path.join(os.tmpdir(), `fc_itens_corr_${Date.now()}.json`);
+  await runFiscal(['analise-itens', '--cliente', cliente, '--dominio', dominio, '--saida', r.filePath, '--json', json], json);
+  const res = JSON.parse(fs.readFileSync(json, 'utf-8')); fs.unlink(json, () => {});
+  if (res.erro) throw new Error(res.erro);
+  if (res.arquivo) shell.showItemInFolder(r.filePath);
+  return { res, arquivo: r.filePath };
+}));
 ipcMain.handle('itens:analisar', (_evt, { cliente, dominio }) => _adm(async () => {
   if (!cliente || !dominio) throw new Error('Selecione os dois arquivos: o SPED do cliente e o SPED do Domínio.');
   const saida = path.join(os.tmpdir(), `fc_itens_${Date.now()}.json`);

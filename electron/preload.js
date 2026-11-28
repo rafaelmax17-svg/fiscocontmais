@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
   itens: {
     escolher: (qual) => ipcRenderer.invoke('itens:escolher', { qual }),
     analisar: (o) => ipcRenderer.invoke('itens:analisar', o),
+    corrigir: (o) => ipcRenderer.invoke('itens:corrigir', o),
   },
   ncm: {
     consultar: (o) => ipcRenderer.invoke('ncm:consultar', o),
