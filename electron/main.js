@@ -463,7 +463,7 @@ let sessionRole = null;   // perfil da sessão atual (trava os módulos exclusiv
 let sessionLocked = false;
 let sessionModulos = null;   // módulos liberados pelo Admin (null = padrão do perfil)
 // Módulos de Administração que o Admin pode liberar para outra pessoa (Usuários e Licenças continuam só do Admin).
-const ADMIN_EXCLUSIVOS = new Set(['admin-usuarios', 'admin-lic']);
+const ADMIN_EXCLUSIVOS = new Set(['admin-usuarios', 'admin-lic', 'admin-itens']);
 const TEMPO_TRAVA_MIN = { admin: 40, fiscal: 60, contabil: 60 };
 function _sessaoPublica() {
   const s = auth.sessao();
@@ -4068,6 +4068,24 @@ ipcMain.handle('ncm:buscar', (_evt, { texto }) => _ncmPode(async () => {
   if (!tab) return { res: { itens: [], tabela: false } };
   const saida = path.join(os.tmpdir(), `fc_ncmb_${Date.now()}.json`);
   await runFiscal(['ncm-busca', '--texto', String(texto || ''), '--tabela', tab, '--json', saida], saida);
+  const res = JSON.parse(fs.readFileSync(saida, 'utf-8')); fs.unlink(saida, () => {});
+  return { res };
+}));
+
+// Análise de Itens (só o Admin): SPED do cliente × SPED Fiscal do Domínio do mesmo mês — entradas item a item e saídas nota
+// a nota (python/analise_itens.py). Só lê os arquivos.
+ipcMain.handle('itens:escolher', (_evt, { qual }) => _adm(async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: qual === 'dominio' ? 'SPED Fiscal gerado pelo Domínio (.txt)' : 'SPED Fiscal do cliente (.txt)',
+    filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }], properties: ['openFile'],
+  });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  return { path: r.filePaths[0], nome: path.basename(r.filePaths[0]) };
+}));
+ipcMain.handle('itens:analisar', (_evt, { cliente, dominio }) => _adm(async () => {
+  if (!cliente || !dominio) throw new Error('Selecione os dois arquivos: o SPED do cliente e o SPED do Domínio.');
+  const saida = path.join(os.tmpdir(), `fc_itens_${Date.now()}.json`);
+  await runFiscal(['analise-itens', '--cliente', cliente, '--dominio', dominio, '--json', saida], saida);
   const res = JSON.parse(fs.readFileSync(saida, 'utf-8')); fs.unlink(saida, () => {});
   return { res };
 }));

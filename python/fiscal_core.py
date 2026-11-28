@@ -3198,6 +3198,11 @@ def main(argv):
         return 0 if 'erro' not in res else 1
 
     # "ncm-consulta" / "ncm-busca" — Consulta de NCM (descrição oficial, PIS/COFINS, IBS/CBS)
+    # "analise-itens" — Análise de Itens (Admin): SPED do cliente × SPED do Domínio
+    if modo == 'analise-itens':
+        import analise_itens as _ai
+        return _ai.main_cli(argv[1:])
+
     if modo in ('ncm-consulta', 'ncm-busca'):
         import consulta_ncm as _cn
         args = argv[1:]

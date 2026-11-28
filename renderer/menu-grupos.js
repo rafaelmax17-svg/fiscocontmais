@@ -19,6 +19,8 @@
       ic: '<path d="M9 11l3 3 8-8M4 12a8 8 0 108-8"/>' },
     { id: 'analise', sec: 'Fiscal', nome: 'Análise e Apuração', sub: 'classificação, tributação e Reforma Tributária', views: ['fiscal-ncm', 'fiscal-audit', 'fiscal-atrib', 'fiscal-rtc', 'admin-corrigir-sped', 'admin-lmc'],
       ic: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h8"/>' },
+    { id: 'itens', sec: 'Fiscal', nome: 'Análise de Itens', sub: 'SPED do cliente × SPED do Domínio', views: ['admin-itens'],
+      ic: '<path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5L12 12l8.5-4.5M12 12v9"/>' },
     { id: 'notas', sec: 'Fiscal', nome: 'Notas e documentos', sub: 'baixa automática e consulta de documentos', views: ['fiscal-downloads', 'fiscal-nfechave'],
       ic: '<path d="M12 4v11M7.5 11.5L12 16l4.5-4.5M5 20h14"/>' },
     { id: 'federais', sec: 'Fiscal', nome: 'Obrigações federais', sub: 'PIS/Cofins, MIT e Simples Nacional', views: ['fiscal-efd-contrib', 'fiscal-mit', 'fiscal-pgdas'],
@@ -39,12 +41,12 @@
     'fiscal-fisconforme': 'notificações de todas as empresas', 'fiscal-dare': 'débitos, guias e extratos', 'fiscal-giam': 'recibos de entrega e produtor rural',
     overview: 'resumo do balancete importado', dre: 'DRE com receitas × despesas', balancete: 'todas as contas, com exportação', invertidas: 'contas com saldo do lado errado',
     indicadores: 'liquidez, margens e endividamento', historico: 'balancetes já analisados', 'lote-balancetes': 'vários balancetes de uma vez', conciliacao: 'extrato × fornecedores → TXT do Domínio',
-    'admin-usuarios': 'cadastro, módulos e senhas', 'admin-lic': 'computadores liberados', 'admin-integra': 'chave e computador da Receita', 'admin-corrigir-sped': 'Análise Inteligente e correção do SPED',
+    'admin-usuarios': 'cadastro, módulos e senhas', 'admin-lic': 'computadores liberados', 'admin-integra': 'chave e computador da Receita', 'admin-corrigir-sped': 'Análise Inteligente e correção do SPED', 'admin-itens': 'produto, NCM, CFOP e CST: cliente × Domínio',
     'admin-corrigir-efd': 'erros do PVA', 'admin-lmc': 'combustíveis', 'admin-radar': 'monofásico, Tema 69, CIAP', 'admin-audam': 'ICMS do Amazonas', 'admin-evo': 'faturamento e tributos no período',
     'admin-legal': 'dados cadastrais e certidões', 'admin-frete-pis': 'crédito do frete FOB', 'admin-planilhas': 'planilhas do cliente', 'admin-bi': 'indicadores da empresa',
   };
   // ícone colorido de cada módulo (img/menu/m-<view>.png); sem ícone próprio, usa o do botão antigo
-  const IMG = new Set(['fiscal-mit', 'admin-audam', 'admin-bi', 'admin-corrigir-efd', 'admin-corrigir-sped', 'admin-evo', 'admin-frete-pis', 'admin-integra', 'admin-legal', 'admin-lic', 'admin-lmc', 'admin-planilhas', 'admin-radar', 'admin-usuarios', 'balancete', 'conciliacao', 'dre', 'fiscal-atrib', 'fiscal-audit', 'fiscal-conf', 'fiscal-confs', 'fiscal-dash', 'fiscal-deson', 'fiscal-docs', 'fiscal-downloads', 'fiscal-efd-contrib', 'fiscal-frete', 'fiscal-inut', 'fiscal-nfechave', 'fiscal-pgdas', 'fiscal-rtc', 'historico', 'indicadores', 'invertidas', 'lote-balancetes', 'manual-fiscal', 'nova', 'overview']);
+  const IMG = new Set(['fiscal-mit', 'admin-itens', 'admin-audam', 'admin-bi', 'admin-corrigir-efd', 'admin-corrigir-sped', 'admin-evo', 'admin-frete-pis', 'admin-integra', 'admin-legal', 'admin-lic', 'admin-lmc', 'admin-planilhas', 'admin-radar', 'admin-usuarios', 'balancete', 'conciliacao', 'dre', 'fiscal-atrib', 'fiscal-audit', 'fiscal-conf', 'fiscal-confs', 'fiscal-dash', 'fiscal-deson', 'fiscal-docs', 'fiscal-downloads', 'fiscal-efd-contrib', 'fiscal-frete', 'fiscal-inut', 'fiscal-nfechave', 'fiscal-pgdas', 'fiscal-rtc', 'historico', 'indicadores', 'invertidas', 'lote-balancetes', 'manual-fiscal', 'nova', 'overview']);
   const ADM_TESTE = new Set(['admin-radar', 'admin-audam', 'admin-evo', 'admin-legal', 'admin-frete-pis', 'admin-planilhas', 'admin-bi']);
 
   const $ = (s, r = document) => r.querySelector(s);
