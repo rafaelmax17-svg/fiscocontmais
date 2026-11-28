@@ -99,18 +99,18 @@
     const lista = (c && c.produtos) || [];
     const conf = (c && c.conflitos) || [];
     if (!lista.length && !conf.length) return '<div class="it-vz">O código e a descrição dos itens de entrada do Domínio já estão iguais aos do cliente.</div>';
-    const acao = { 'novo cadastro': ['b', 'código do cliente cadastrado no 0200'], 'descrição': ['w', 'descrição corrigida no 0200'], 'cadastro refeito': ['r', 'cadastro do código refeito'] };
+    const acao = { 'código trocado': ['b', 'código e descrição trocados no 0200'], 'novo cadastro': ['b', 'código do cliente cadastrado no 0200'], 'descrição': ['w', 'descrição corrigida no 0200'] };
     const g = S.gerado;
     return `<div class="it-gera"><div><b>O SPED do Domínio passa a usar o código e a descrição do cliente nos itens de entrada.</b>
-        <small>${c.itens} itens de nota trocam de código · ${lista.length} produtos · gera um arquivo NOVO, o do Domínio não muda</small></div>
+        <small>Só o código e a descrição mudam (C170 e 0200) — NCM, unidade e o resto ficam como estão · ${c.itens} itens de nota · ${lista.length} produtos · gera um arquivo NOVO, o do Domínio não muda</small></div>
         <button class="it-bt" id="itCorr" ${S.gerando ? 'disabled' : ''}>${S.gerando ? 'Gerando…' : 'Gerar SPED do Domínio corrigido'}</button></div>
-      ${g ? `<div class="it-ok">✔ Arquivo gerado: <b>${e(g.arquivo)}</b> · ${g.res.itens} itens com o código do cliente${g.res.cadastros_removidos && g.res.cadastros_removidos.length ? ` · ${g.res.cadastros_removidos.length} cadastros sem uso saíram do 0200` : ''} · Bloco 9 recontado.</div>` : ''}
+      ${g ? `<div class="it-ok">✔ Arquivo gerado: <b>${e(g.arquivo)}</b> (${(g.tamanho / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} KB) · ${g.res.itens} itens com o código do cliente${g.res.cadastros_removidos && g.res.cadastros_removidos.length ? ` · ${g.res.cadastros_removidos.length} cadastros sem uso saíram do 0200` : ''}.</div>` : ''}
       ${conf.length ? `<div class="it-cf">${conf.map((x) => `⚠ Código ${e(x.codigo)} não foi alterado: ${e(x.motivo)}${x.notas ? ` (notas ${x.notas.map(e).join(', ')})` : ''}.`).join('<br>')}</div>` : ''}
       <table><tr><th>No Domínio hoje</th><th>Fica como no cliente</th><th>Itens · notas</th><th>O que muda</th></tr>${lista.map((x) => `<tr>
       <td>${x.de.map((d) => `<b class="dom">${e(d.cod)}</b> · ${e(d.descr)}<br><small>NCM ${ncmF(d.ncm)}</small>`).join('<br>')}</td>
       <td><b class="cli">${e(x.para.cod)}</b> · ${e(x.para.descr)}<br><small>NCM ${ncmF(x.para.ncm)}</small></td>
       <td>${x.itens}<br><small>${x.notas.slice(0, 8).map(e).join(', ')}${x.notas.length > 8 ? '…' : ''}</small></td>
-      <td>${x.trocado ? '<span class="it-t r">produto trocado</span>' : ''}${x.itens ? '<span class="it-t b">código do item na nota</span>' : ''}<span class="it-t ${acao[x.acao][0]}">${acao[x.acao][1]}</span>${x.trocado ? '<div class="ob">NCM, CEST e código ANP (0206) vêm do cadastro do cliente</div>' : ''}</td></tr>`).join('')}</table>`;
+      <td>${x.trocado ? '<span class="it-t r">produto trocado</span>' : ''}${x.itens ? '<span class="it-t b">código do item na nota</span>' : ''}<span class="it-t ${(acao[x.acao] || ['b'])[0]}">${e((acao[x.acao] || ['', x.acao])[1])}</span>${x.trocado && x.de.some((d) => d.ncm !== x.para.ncm) ? '<div class="ob">o NCM continua o do Domínio (veja a aba NCM)</div>' : ''}</td></tr>`).join('')}</table>`;
   }
 
   function tabSaidas(lista) {

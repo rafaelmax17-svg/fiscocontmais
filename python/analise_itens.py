@@ -13,7 +13,7 @@ Saídas — nota a nota (as notas de emissão própria não têm C170: Guia Prá
 ICMS, e os registros analíticos C190 (CST × CFOP × alíquota); totais por CFOP e CST dos dois arquivos.
 Nos dois sentidos: notas que só estão num arquivo e notas repetidas (a mesma chave duas vezes no mesmo arquivo).
 Correção (pedido do Rafael, 28/11/2026): gera um SPED NOVO do Domínio em que os itens de entrada ficam com o código e a
-descrição do cliente (C170 + 0200, cadastrando o código quando falta) — só código e descrição; o resto é só apontado.
+descrição do cliente (C170 + 0200, cadastrando o código quando falta) — SÓ código e descrição; o resto é só apontado.
 Os arquivos escolhidos nunca são alterados.
 """
 import json
@@ -402,17 +402,18 @@ def _familias_0200(linhas):
 
 
 def planejar(C, D, plano_itens, linhas):
-    """O que muda no SPED do Domínio para ficar com o código e a descrição do cliente (o SPED do cliente é a referência).
-    Cada C170 de entrada ligado recebe o código do cliente; o 0200 desse código passa a ter a descrição do cliente
-    (cadastrado se não existir, a partir do 0200 que o Domínio usava — unidade, tipo e conversões 0220 iguais; em produto
-    trocado o NCM, o EX, o gênero e o CEST vêm do cliente). Código que o Domínio já usa para outro produto e que continua
-    em uso fora destes itens = conflito: não mexe e avisa."""
+    """O que muda no SPED do Domínio para ficar com o CÓDIGO e a DESCRIÇÃO do cliente (o SPED do cliente é a referência).
+    Só código e descrição mudam — NCM, unidade, tipo, CEST, 0206 e 0220 ficam como o Domínio informou.
+      • C170 de entrada ligado: COD_ITEM passa a ser o código do cliente;
+      • 0200: se o código antigo do Domínio só servia a este produto, o próprio 0200 troca de código e descrição (no lugar);
+        se o código do cliente não existe no Domínio e o antigo continua em uso, cadastra o código do cliente copiando o 0200
+        antigo (com os filhos 0206 e 0220) só com o código e a descrição novos; se já existe, só a descrição muda.
+    Código que o Domínio já usa para outro produto e que continua em uso fora destes itens = conflito: não mexe e avisa."""
     fam, _ = _familias_0200(linhas)
     mudam = [p for p in plano_itens if p['de'] != p['para'] or
              D['p0200'].get(p['de'], {}).get('descr', '') != C['p0200'].get(p['para'], {}).get('descr', '')]
     linhas_mudam = {p['linha'] for p in mudam if p['de'] != p['para']}
-    # onde cada código do Domínio aparece (fora das linhas de C170 que vão trocar de código)
-    usos = Counter()
+    usos = Counter()                       # onde cada código aparece fora das linhas de C170 que vão trocar de código
     for i, l in enumerate(linhas):
         f = l.split('|')
         if len(f) < 3 or f[1] not in REF_ITEM or i in linhas_mudam:
@@ -423,28 +424,33 @@ def planejar(C, D, plano_itens, linhas):
     por_destino = defaultdict(list)
     for p in mudam:
         por_destino[p['para']].append(p)
-    produtos, conflitos, trocas, novos = [], [], {}, {}
+    destinos_de = defaultdict(set)
+    for p in mudam:
+        if p['de'] != p['para']:
+            destinos_de[p['de']].add(p['para'])
+    produtos, conflitos, trocas, cadastro = [], [], {}, {}
+    renomeados = set()
     for y, ps in por_destino.items():
         pc = C['p0200'].get(y)
         if not pc:
             conflitos.append({'codigo': y, 'motivo': 'o código do cliente não tem cadastro (0200) no SPED do cliente'})
             continue
         base_x = Counter(p['de'] for p in ps).most_common(1)[0][0]
-        troc = any(p['trocado'] for p in ps)
         existe = D['p0200'].get(y)
-        acao = ''
-        if existe and y not in [p['de'] for p in ps]:
-            mesmo = _parecido(existe['descr'], pc['descr']) >= 0.75 and existe['ncm'][:4] == pc['ncm'][:4]
+        if existe and base_x != y:
+            mesmo = _parecido(existe['descr'], pc['descr']) >= 0.75
             if not mesmo and usos[y]:
                 conflitos.append({'codigo': y, 'motivo': f"o Domínio já usa o código {y} para \"{existe['descr']}\" em outros registros",
                                   'notas': sorted({p['nota'] for p in ps})})
                 continue
-            acao = 'descrição' if mesmo else 'cadastro refeito'
-        elif existe:
+        if existe:
             acao = 'descrição'
+        elif base_x in fam and not usos[base_x] and destinos_de[base_x] == {y} and base_x not in renomeados:
+            acao = 'código trocado'
+            renomeados.add(base_x)
         else:
             acao = 'novo cadastro'
-        novos[y] = {'base': base_x, 'descr': pc['descr'], 'cliente': pc, 'trocado': troc, 'acao': acao}
+        cadastro[y] = {'base': base_x, 'descr': pc['descr'], 'acao': acao}
         for p in ps:
             if p['de'] != y:
                 trocas[p['linha']] = y
@@ -452,36 +458,80 @@ def planejar(C, D, plano_itens, linhas):
         produtos.append({'para': {'cod': y, 'descr': pc['descr'], 'ncm': pc['ncm']},
                          'de': [{'cod': x, 'descr': D['p0200'].get(x, {}).get('descr', ''), 'ncm': D['p0200'].get(x, {}).get('ncm', '')} for x in de],
                          'itens': sum(1 for p in ps if p['de'] != y), 'notas': sorted({p['nota'] for p in ps}),
-                         'acao': acao, 'trocado': troc})
-    # 0200 antigos que ficam sem uso nenhum depois das trocas saem do arquivo
-    remover = []
-    for x in {p['de'] for p in mudam if p['linha'] in trocas}:
-        if x in novos or usos[x]:
-            continue
-        if x in fam:
-            remover.append(x)
+                         'acao': acao, 'trocado': any(p['trocado'] for p in ps)})
+    # código antigo que ficou sem nenhum uso e não foi trocado no lugar: o 0200 dele sai (senão fica um cadastro órfão)
+    remover = sorted(x for x in {p['de'] for p in mudam if p['linha'] in trocas}
+                     if x in fam and x not in renomeados and x not in cadastro and not usos[x])
     produtos.sort(key=lambda z: (not z['trocado'], z['para']['descr']))
-    return {'produtos': produtos, 'conflitos': conflitos, 'trocas': trocas, 'novos': novos, 'remover': remover,
-            'itens': len(trocas), 'cadastros_removidos': sorted(remover)}
+    return {'produtos': produtos, 'conflitos': conflitos, 'trocas': trocas, 'cadastro': cadastro, 'remover': remover,
+            'itens': len(trocas), 'cadastros_removidos': remover}
+
+
+# Bloco 9 e fechamentos dos blocos (mesma regra de fiscal_core._recalcula_bloco9_global / _recalcula_fechamentos_bloco,
+# repetida aqui para o módulo não depender do núcleo)
+_BLOCOS = (('0000', '0990', None), ('B001', 'B990', None), ('C001', 'C990', None), ('D001', 'D990', None),
+           ('E001', 'E990', None), ('G001', 'G990', None), ('H001', 'H990', None), ('K001', 'K990', None),
+           ('1001', '1990', None), ('9001', '9990', '9999'))
+
+
+def _recontar(linhas):
+    """Recontagem do Bloco 9 (9900 na mesma ordem do arquivo; tipo novo entra antes do 9900|9900) e dos fechamentos."""
+    base = [l for l in linhas if l.strip() and not l.startswith(('|9900|', '|9990|', '|9999|'))]
+    cont = Counter(l.split('|')[1] for l in base if l.count('|') > 1)
+    ordem = [l.split('|')[2] for l in linhas if l.startswith('|9900|')]
+    ordem = [r for r in ordem if r in cont or r in ('9900', '9990', '9999')]
+    for r in cont:
+        if r not in ordem:
+            ordem.insert(ordem.index('9900') if '9900' in ordem else len(ordem), r)
+    for r in ('9999', '9990', '9900'):
+        if r not in ordem:
+            ordem.append(r)
+    n9900 = len(ordem)
+    fixo = {'9999': 1, '9990': 1, '9900': n9900}
+    b9 = [f'|9900|{r}|{fixo.get(r, cont[r])}|' for r in ordem]
+    saida = base + b9 + ['|9990|0|', f'|9999|{len(base) + len(b9) + 2}|']
+    pos = {}
+    for i, l in enumerate(saida):
+        pos.setdefault(l.split('|')[1], i)
+    for abre, fecha, ate in _BLOCOS:
+        if abre in pos and fecha in pos and (ate or fecha) in pos:
+            f = saida[pos[fecha]].split('|')
+            f[2] = str(pos[ate or fecha] - pos[abre] + 1)
+            saida[pos[fecha]] = '|'.join(f)
+    return saida
+
+
+def _codifica(texto, enc):
+    try:
+        return texto.encode(enc)
+    except UnicodeEncodeError:            # letra que não existe no Latin-1/cp1252: tira o acento; sem jeito, '?'
+        sem = ''.join(c for c in unicodedata.normalize('NFD', texto) if unicodedata.category(c) != 'Mn')
+        return sem.encode(enc, 'replace')
 
 
 def corrigir(arq_cli, arq_dom, saida):
-    """Gera um SPED NOVO do Domínio com o código e a descrição dos itens iguais aos do cliente. O original não muda."""
+    """Gera um SPED NOVO do Domínio com o código e a descrição dos itens de entrada iguais aos do cliente.
+    O arquivo do Domínio escolhido nunca é alterado. Grava num temporário e só troca pelo nome final depois de conferir."""
+    import os
     res, plano, linhas = comparar(arq_cli, arq_dom, _interno=True)
     if res.get('erro'):
         return {'erro': res['erro']}
-    raw = open(arq_dom, 'rb').read()
-    enc = 'utf-8'
-    try:
-        raw.decode('utf-8')
-    except UnicodeDecodeError:
-        enc = 'cp1252'
-    quebra = '\r\n' if b'\r\n' in raw[:5000] else '\n'
-    final_vazio = raw.endswith(b'\n')
     if not plano['produtos']:
-        return {'ok': True, 'nada': True, 'produtos': [], 'conflitos': plano['conflitos']}
+        return {'erro': 'Não há código nem descrição para corrigir: os itens de entrada do Domínio já estão iguais aos do cliente.'}
+    raw = open(arq_dom, 'rb').read()
+    enc = 'latin-1'                       # a mesma codificação em que o arquivo foi lido (_txt)
+    for cand in ('utf-8', 'cp1252'):
+        try:
+            raw.decode(cand)
+            enc = cand
+            break
+        except UnicodeDecodeError:
+            continue
+    quebra = '\r\n' if b'\r\n' in raw[:20000] else '\n'
+    final_vazio = raw.endswith(b'\n')
+
     novas = list(linhas)
-    for i, y in plano['trocas'].items():
+    for i, y in plano['trocas'].items():                         # C170: só o COD_ITEM
         f = novas[i].split('|')
         f[3] = y
         novas[i] = '|'.join(f)
@@ -489,48 +539,48 @@ def corrigir(arq_cli, arq_dom, saida):
     apagar, inserir = set(), []
     for x in plano['remover']:
         apagar.update(fam.get(x, []))
-    for y, n in plano['novos'].items():
-        if y in fam and n['acao'] == 'descrição':
+    for y, n in plano['cadastro'].items():
+        if n['acao'] == 'descrição':                             # o código já existe: só a descrição
             i0 = fam[y][0]
             f = novas[i0].split('|')
             f[3] = n['descr']
             novas[i0] = '|'.join(f)
-            continue
-        base = fam.get(n['base']) or fam.get(y)
-        if not base:
-            continue
-        f = novas[base[0]].split('|')
-        f[2], f[3] = y, n['descr']
-        if n['trocado'] or n['acao'] == 'cadastro refeito':
-            pc = n['cliente']
-            f[8] = pc['ncm']
-            cli = pc.get('linha') or []
-            for k in (9, 10, 13):
-                if len(cli) > k and len(f) > k:
-                    f[k] = cli[k]
-        grupo = ['|'.join(f)]
-        for i in base[1:]:
-            r = novas[i][1:5]
-            if r == '0220' or (r == '0206' and not n['trocado']):
-                grupo.append(novas[i])
-        if n['trocado']:                  # produto trocado: o código ANP do combustível (0206) vem do cadastro do cliente
-            grupo[1:1] = n['cliente'].get('f0206', [])
-        if y in fam:                      # cadastro refeito: o grupo antigo do código sai e entra o novo
-            apagar.update(fam[y])
-        inserir.extend(grupo)
+        elif n['acao'] == 'código trocado':                      # o 0200 antigo vira o do cliente, no mesmo lugar
+            i0 = fam[n['base']][0]
+            f = novas[i0].split('|')
+            f[2], f[3] = y, n['descr']
+            novas[i0] = '|'.join(f)
+        else:                                                    # cópia do 0200 antigo com o código e a descrição novos
+            base = fam.get(n['base'])
+            if not base:
+                continue
+            f = linhas[base[0]].split('|')
+            f[2], f[3] = y, n['descr']
+            inserir.append('|'.join(f))
+            inserir.extend(linhas[i] for i in base[1:] if linhas[i][1:5] in ('0206', '0220'))
     saida_l = []
     for i, l in enumerate(novas):
         if i not in apagar:
             saida_l.append(l)
         if i == ultimo:
             saida_l.extend(inserir)
-    import fiscal_core as fc
-    saida_l = fc._recalcula_bloco9_global([l for l in saida_l if l.strip()])
-    saida_l = fc._recalcula_fechamentos_bloco(saida_l)
-    with open(saida, 'w', encoding=enc, newline='') as fh:
-        fh.write(quebra.join(saida_l) + (quebra if final_vazio else ''))
-    return {'ok': True, 'arquivo': saida, 'produtos': plano['produtos'], 'conflitos': plano['conflitos'], 'itens': plano['itens'],
-            'cadastros_removidos': plano['cadastros_removidos'], 'linhas_antes': len(linhas), 'linhas_depois': len(saida_l)}
+    if apagar or inserir:                                        # só reconta quando entra ou sai linha
+        saida_l = _recontar(saida_l)
+    corpo = _codifica(quebra.join(saida_l) + (quebra if final_vazio else ''), enc)
+    if len(corpo) < 100 or not saida_l[0].startswith('|0000|') or not saida_l[-1].startswith('|9999|'):
+        return {'erro': 'O arquivo corrigido não ficou completo; nada foi gravado.'}
+    tmp = saida + '.gerando'
+    with open(tmp, 'wb') as fh:
+        fh.write(corpo)
+        fh.flush()
+        os.fsync(fh.fileno())
+    if os.path.getsize(tmp) != len(corpo):
+        os.remove(tmp)
+        return {'erro': 'Falha ao gravar o arquivo corrigido; nada foi gravado.'}
+    os.replace(tmp, saida)
+    return {'ok': True, 'arquivo': saida, 'bytes': len(corpo), 'produtos': plano['produtos'], 'conflitos': plano['conflitos'],
+            'itens': plano['itens'], 'cadastros_removidos': plano['cadastros_removidos'],
+            'linhas_antes': len(linhas), 'linhas_depois': len(saida_l)}
 
 
 def main_cli(argv):
@@ -542,7 +592,11 @@ def main_cli(argv):
         else:
             res = comparar(opt('--cliente'), opt('--dominio'))
     except Exception as e:
-        res = {'erro': f'Falha ao ler os arquivos: {e}'}
-    with open(opt('--json', 'analise_itens.json'), 'w', encoding='utf-8') as f:
+        import traceback
+        res = {'erro': f'Falha ao processar os arquivos: {e}', 'detalhe': traceback.format_exc()[-1500:]}
+    import os
+    destino = opt('--json', 'analise_itens.json')
+    with open(destino + '.tmp', 'w', encoding='utf-8') as f:
         json.dump(res, f, ensure_ascii=False)
+    os.replace(destino + '.tmp', destino)
     return 0

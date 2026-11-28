@@ -4093,12 +4093,24 @@ ipcMain.handle('itens:corrigir', (_evt, { cliente, dominio }) => _adm(async () =
   if (path.resolve(r.filePath).toLowerCase() === path.resolve(dominio).toLowerCase() || path.resolve(r.filePath).toLowerCase() === path.resolve(cliente).toLowerCase()) {
     throw new Error('Escolha outro nome: o arquivo original não é alterado.');
   }
-  const json = path.join(os.tmpdir(), `fc_itens_corr_${Date.now()}.json`);
-  await runFiscal(['analise-itens', '--cliente', cliente, '--dominio', dominio, '--saida', r.filePath, '--json', json], json);
+  // o núcleo grava na pasta temporária e o próprio app copia para o destino (mesmo caminho do LMC): pasta do OneDrive ou
+  // protegida pelo antivírus pode deixar o núcleo criar o arquivo e não gravar o conteúdo (arquivo de 0 KB)
+  const ts = Date.now();
+  const json = path.join(os.tmpdir(), `fc_itens_corr_${ts}.json`);
+  const tmpOut = path.join(os.tmpdir(), `fc_itens_corr_${ts}.txt`);
+  await runFiscal(['analise-itens', '--cliente', cliente, '--dominio', dominio, '--saida', tmpOut, '--json', json], json);
   const res = JSON.parse(fs.readFileSync(json, 'utf-8')); fs.unlink(json, () => {});
-  if (res.erro) throw new Error(res.erro);
-  if (res.arquivo) shell.showItemInFolder(r.filePath);
-  return { res, arquivo: r.filePath };
+  if (res.erro) { fs.unlink(tmpOut, () => {}); throw new Error(res.erro); }
+  let tam = 0;
+  try { tam = fs.statSync(tmpOut).size; } catch (_) {}
+  if (!tam || (res.bytes && tam !== res.bytes)) { fs.unlink(tmpOut, () => {}); throw new Error('O arquivo corrigido não foi gerado por inteiro. Tente de novo.'); }
+  fs.copyFileSync(tmpOut, r.filePath);
+  fs.unlink(tmpOut, () => {});
+  let final = 0;
+  try { final = fs.statSync(r.filePath).size; } catch (_) {}
+  if (final !== tam) throw new Error(`Não consegui gravar em ${r.filePath} (a pasta pode estar protegida ou sincronizando). Escolha outra pasta.`);
+  shell.showItemInFolder(r.filePath);
+  return { res, arquivo: r.filePath, tamanho: final };
 }));
 ipcMain.handle('itens:analisar', (_evt, { cliente, dominio }) => _adm(async () => {
   if (!cliente || !dominio) throw new Error('Selecione os dois arquivos: o SPED do cliente e o SPED do Domínio.');
