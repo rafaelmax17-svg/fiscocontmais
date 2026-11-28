@@ -13,7 +13,8 @@ Saídas — nota a nota (as notas de emissão própria não têm C170: Guia Prá
 ICMS, e os registros analíticos C190 (CST × CFOP × alíquota); totais por CFOP e CST dos dois arquivos.
 Nos dois sentidos: notas que só estão num arquivo e notas repetidas (a mesma chave duas vezes no mesmo arquivo).
 Correção (pedido do Rafael, 28/11/2026): gera um SPED NOVO do Domínio em que os itens de entrada ficam com o código e a
-descrição do cliente (C170 + 0200, cadastrando o código quando falta) — SÓ código e descrição; o resto é só apontado.
+descrição do cliente (C170 + 0200, cadastrando o código quando falta); quando o produto foi trocado, o NCM (e o gênero)
+também vem do SPED do cliente. O resto é só apontado.
 Os arquivos escolhidos nunca são alterados.
 """
 import json
@@ -403,7 +404,8 @@ def _familias_0200(linhas):
 
 def planejar(C, D, plano_itens, linhas):
     """O que muda no SPED do Domínio para ficar com o CÓDIGO e a DESCRIÇÃO do cliente (o SPED do cliente é a referência).
-    Só código e descrição mudam — NCM, unidade, tipo, CEST, 0206 e 0220 ficam como o Domínio informou.
+    Mudam o código e a descrição; no produto trocado, também o NCM e o gênero (do cliente). Unidade, tipo, CEST, 0206 e
+    0220 ficam como o Domínio informou.
       • C170 de entrada ligado: COD_ITEM passa a ser o código do cliente;
       • 0200: se o código antigo do Domínio só servia a este produto, o próprio 0200 troca de código e descrição (no lugar);
         se o código do cliente não existe no Domínio e o antigo continua em uso, cadastra o código do cliente copiando o 0200
@@ -450,7 +452,10 @@ def planejar(C, D, plano_itens, linhas):
             renomeados.add(base_x)
         else:
             acao = 'novo cadastro'
-        cadastro[y] = {'base': base_x, 'descr': pc['descr'], 'acao': acao}
+        troc = any(p['trocado'] for p in ps)
+        cli_l = pc.get('linha') or []
+        cadastro[y] = {'base': base_x, 'descr': pc['descr'], 'acao': acao, 'trocado': troc,
+                       'ncm': pc['ncm'], 'gen': cli_l[10] if len(cli_l) > 10 else ''}
         for p in ps:
             if p['de'] != y:
                 trocas[p['linha']] = y
@@ -458,7 +463,8 @@ def planejar(C, D, plano_itens, linhas):
         produtos.append({'para': {'cod': y, 'descr': pc['descr'], 'ncm': pc['ncm']},
                          'de': [{'cod': x, 'descr': D['p0200'].get(x, {}).get('descr', ''), 'ncm': D['p0200'].get(x, {}).get('ncm', '')} for x in de],
                          'itens': sum(1 for p in ps if p['de'] != y), 'notas': sorted({p['nota'] for p in ps}),
-                         'acao': acao, 'trocado': any(p['trocado'] for p in ps)})
+                         'acao': acao, 'trocado': troc,
+                         'ncm_muda': troc and bool(pc['ncm']) and any(D['p0200'].get(x, {}).get('ncm', '') != pc['ncm'] for x in de)})
     # código antigo que ficou sem nenhum uso e não foi trocado no lugar: o 0200 dele sai (senão fica um cadastro órfão)
     remover = sorted(x for x in {p['de'] for p in mudam if p['linha'] in trocas}
                      if x in fam and x not in renomeados and x not in cadastro and not usos[x])
@@ -509,6 +515,16 @@ def _codifica(texto, enc):
         return sem.encode(enc, 'replace')
 
 
+def _ncm_do_cliente(f, n):
+    """Produto trocado (pedido do Rafael, 28/11/2026): o NCM vem do SPED do cliente, e o gênero (COD_GEN, os 2 primeiros
+    dígitos do NCM) acompanha para o 0200 não ficar incoerente. Produto que só mudou de código/descrição mantém o NCM."""
+    if not n.get('trocado') or not n.get('ncm') or len(f) < 11:
+        return
+    f[8] = n['ncm']
+    if f[10] or n.get('gen'):
+        f[10] = n.get('gen') or n['ncm'][:2]
+
+
 def corrigir(arq_cli, arq_dom, saida):
     """Gera um SPED NOVO do Domínio com o código e a descrição dos itens de entrada iguais aos do cliente.
     O arquivo do Domínio escolhido nunca é alterado. Grava num temporário e só troca pelo nome final depois de conferir."""
@@ -544,11 +560,13 @@ def corrigir(arq_cli, arq_dom, saida):
             i0 = fam[y][0]
             f = novas[i0].split('|')
             f[3] = n['descr']
+            _ncm_do_cliente(f, n)
             novas[i0] = '|'.join(f)
         elif n['acao'] == 'código trocado':                      # o 0200 antigo vira o do cliente, no mesmo lugar
             i0 = fam[n['base']][0]
             f = novas[i0].split('|')
             f[2], f[3] = y, n['descr']
+            _ncm_do_cliente(f, n)
             novas[i0] = '|'.join(f)
         else:                                                    # cópia do 0200 antigo com o código e a descrição novos
             base = fam.get(n['base'])
@@ -556,6 +574,7 @@ def corrigir(arq_cli, arq_dom, saida):
                 continue
             f = linhas[base[0]].split('|')
             f[2], f[3] = y, n['descr']
+            _ncm_do_cliente(f, n)
             inserir.append('|'.join(f))
             inserir.extend(linhas[i] for i in base[1:] if linhas[i][1:5] in ('0206', '0220'))
     saida_l = []
