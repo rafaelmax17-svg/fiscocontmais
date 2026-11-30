@@ -414,10 +414,51 @@
     for (let k = 0; k < 13; k++) { out.push(`${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}`); d.setMonth(d.getMonth() - 1); }
     return out;
   }
+  // Vencimento em sábado, domingo ou feriado passa para o próximo dia útil — o Conta Corrente aceita o pagamento nesse dia
+  // sem juros nem multa (ex.: DARE vencido em 20/11/2026, feriado numa sexta, pago em 23/11 pelo valor lançado).
+  // Feriados nacionais (Leis 662/1949, 6.802/1980 e 14.759/2023), Carnaval, Sexta-feira Santa e Corpus Christi (sem
+  // expediente bancário) e os feriados do Estado de Rondônia: 04/01 (criação do Estado) e 18/06 (Dia do Evangélico).
+  const _ferCache = {};
+  function feriados(ano) {
+    if (_ferCache[ano]) return _ferCache[ano];
+    const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e2 = b % 4, f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+    const l = (32 + 2 * e2 + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+    const pascoa = new Date(ano, mes - 1, dia);
+    const mais = (n) => { const x = new Date(pascoa); x.setDate(x.getDate() + n); return x; };
+    const nomes = new Map();
+    [[1, 1, 'Confraternização Universal'], [1, 4, 'criação do Estado de Rondônia'], [4, 21, 'Tiradentes'], [5, 1, 'Dia do Trabalho'],
+      [6, 18, 'Dia do Evangélico (RO)'], [9, 7, 'Independência'], [10, 12, 'Nossa Senhora Aparecida'], [11, 2, 'Finados'],
+      [11, 15, 'Proclamação da República'], [11, 20, 'Consciência Negra'], [12, 25, 'Natal']]
+      .forEach(([mm, dd, n]) => nomes.set(new Date(ano, mm - 1, dd).toDateString(), n));
+    [[-48, 'Carnaval'], [-47, 'Carnaval'], [-2, 'Sexta-feira Santa'], [60, 'Corpus Christi']].forEach(([n, t]) => nomes.set(mais(n).toDateString(), t));
+    _ferCache[ano] = nomes;
+    return nomes;
+  }
+  function naoUtil(d) {
+    const f = feriados(d.getFullYear()).get(d.toDateString());
+    const fds = d.getDay() === 0 ? 'domingo' : d.getDay() === 6 ? 'sábado' : '';
+    return f ? f + (fds ? `, ${fds}` : '') : fds;
+  }
+  function proxUtil(v) {
+    const motivo = naoUtil(v);
+    if (!motivo) return { d: v, motivo: '' };
+    const d = new Date(v);
+    do { d.setDate(d.getDate() + 1); } while (naoUtil(d));
+    const extra = d.getDay() === 1 && v.getDay() === 5 ? ' e fim de semana' : '';
+    return { d, motivo: motivo + extra };
+  }
+  const fmtD = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
   function pgSit(x) {
     if (x.parc && !/^0+$/.test(x.parc)) return [`parcela ${+x.parc}`, 'pc'];
     const p = dt(x.pagoEm), v = dt(x.venc);
-    if (p && v && p > v) { const n = Math.round((p - v) / 864e5); return [`em atraso · ${n} dia${n === 1 ? '' : 's'}`, 'at']; }
+    if (p && v && p > v) {
+      const u = proxUtil(v);
+      if (p <= u.d) return ['em dia', 'ed', `vencimento passou para ${fmtD(u.d)} (${u.motivo})`];
+      const n = Math.round((p - v) / 864e5);
+      return [`em atraso · ${n} dia${n === 1 ? '' : 's'}`, 'at'];
+    }
     return ['em dia', 'ed'];
   }
   function pgLinhas() {
@@ -472,14 +513,14 @@
     const fmtV = (v) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     const linha = (x) => {
-      const [st, cl] = pgSit(x), k = chPg(x), cop = P.cop.has(k);
+      const [st, cl, obs] = pgSit(x), k = chPg(x), cop = P.cop.has(k);
       return `<tr>
         <td><span class="dp-nr"><b>${e(x.nr)}</b><button class="dp-cp ${cop ? 'ok' : ''}" data-cp="${e(k)}" title="Copiar o número do DARE (Nr. Lançamento)">${cop ? '✓ copiado' : '⧉ copiar'}</button></span>
           <small>parc. ${e(x.parc || '00')} · ref. ${e(x.ref)}</small></td>
         <td><b>${e(x.rec)}</b></td><td>${e(x.venc)}</td><td><b>${e(x.pagoEm)}</b></td>
         <td class="dr-n">${fmtV(x.valorN)}</td><td class="dr-n"><b>${fmtV(x.pagoN)}</b></td>
         <td class="dr-n ${x.acresc > 0 ? 'dp-ac' : ''}">${x.acresc > 0 ? '+ ' + fmtV(x.acresc) : '—'}</td>
-        <td><span class="dp-st ${cl}">${st}</span>${x.ger ? '<small class="dp-ger">✓ gerado pelo sistema</small>' : ''}</td>
+        <td><span class="dp-st ${cl}">${st}</span>${obs ? `<small class="dp-pr">${e(obs)}</small>` : ''}${x.ger ? '<small class="dp-ger">✓ gerado pelo sistema</small>' : ''}</td>
         <td>${x.temExt ? `<button class="dr-bt ex" data-pext="${e(k)}"${podeSefin ? '' : ' disabled'}>Exibir</button>` : '<span class="fc-sub">—</span>'}
           ${x.ext && x.ext.arquivo ? `<small class="dr-ok"><a href="#" data-abrir="${e(x.ext.arquivo)}">✓ salvo</a></small>` : ''}</td></tr>`;
     };
