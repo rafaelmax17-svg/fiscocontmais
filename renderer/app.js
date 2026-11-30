@@ -569,7 +569,7 @@ function switchView(name) {
   if (name === 'fiscal-mit') { $('#view-fiscal-mit').hidden = false; $('#empty').hidden = true; if (window._mitEntrar) window._mitEntrar(); return; }
   if (name === 'fiscal-dare') { $('#view-fiscal-dare').hidden = false; $('#empty').hidden = true; if (window._dareEntrar) window._dareEntrar(); return; }
   if (name === 'admin-planilhas') { $('#view-admin-planilhas').hidden = false; $('#empty').hidden = true; if (window._planEntrar) window._planEntrar(); return; }
-  if (name === 'admin-itens') { $('#view-admin-itens').hidden = false; $('#empty').hidden = true; if (window._itensEntrar) window._itensEntrar(); return; }
+  if (name === 'fiscal-itens') { $('#view-fiscal-itens').hidden = false; $('#empty').hidden = true; if (window._itensEntrar) window._itensEntrar(); return; }
   if (name === 'fiscal-ncm') { $('#view-fiscal-ncm').hidden = false; $('#empty').hidden = true; if (window._ncmEntrar) window._ncmEntrar(); return; }
   if (name === 'fiscal-nfechave') { $('#view-fiscal-nfechave').hidden = false; $('#empty').hidden = true; if (window._nfechEntrar) window._nfechEntrar(); return; }
   if (name === 'fiscal-fisconforme') { $('#view-fiscal-fisconforme').hidden = false; $('#empty').hidden = true; if (window._fiscEntrar) window._fiscEntrar(); return; }
@@ -4236,8 +4236,8 @@ function applyRole(role, modulos) {
   if (role !== 'admin' && MODULOS) {
     const ok = new Set(MODULOS);
     $$('.nav .nav-item[data-view]').forEach((b) => {
-      const exclusivo = ['admin-usuarios', 'admin-lic', 'admin-integra', 'admin-itens'].includes(b.dataset.view);
-      const sempre = ['manual-fiscal', 'fiscal-ncm'].includes(b.dataset.view) && !hideFiscal;     // manual e consulta de NCM valem para todo o Fiscal
+      const exclusivo = ['admin-usuarios', 'admin-lic', 'admin-integra'].includes(b.dataset.view);
+      const sempre = ['manual-fiscal', 'fiscal-ncm', 'fiscal-itens'].includes(b.dataset.view) && !hideFiscal;     // manual, consulta de NCM e Análise de Itens valem para todo o Fiscal
       b.classList.toggle('role-hidden', exclusivo || (!sempre && !ok.has(b.dataset.view)));
     });
     // cada título do menu só aparece se algum item logo abaixo dele estiver liberado
@@ -4960,7 +4960,7 @@ function usrMostraSenha(nome, email, senha, novo) {
   $('#usrOkSenha').addEventListener('click', () => { m.hidden = true; });
 }
 function usrModulos(u) {
-  const cat = catalogoModulos().filter((x) => !['admin-usuarios', 'admin-lic', 'admin-integra', 'admin-itens'].includes(x.view));
+  const cat = catalogoModulos().filter((x) => !['admin-usuarios', 'admin-lic', 'admin-integra'].includes(x.view));
   const marcados = new Set(u.modulos || modulosPadrao(u.perfil));
   const grupos = [...new Set(cat.map((x) => x.grupoNome))];
   const m = usrModal(`

@@ -1,5 +1,5 @@
 'use strict';
-// Análise de Itens (só o Admin): SPED Fiscal do cliente × SPED Fiscal do Domínio do mesmo mês.
+// Análise de Itens (toda a equipe do Fiscal): SPED Fiscal do cliente × SPED Fiscal do Domínio do mesmo mês.
 // Entradas item a item (produto, descrição, NCM, unidade, CFOP, CST, ICMS) e saídas nota a nota (valor, base, ICMS, C190).
 // Tela "opção 1" escolhida pelo Rafael (28/11/2026): cartões de resumo + abas por divergência + aba de-para.
 (function () {

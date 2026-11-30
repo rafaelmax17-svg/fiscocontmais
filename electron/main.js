@@ -463,7 +463,7 @@ let sessionRole = null;   // perfil da sessão atual (trava os módulos exclusiv
 let sessionLocked = false;
 let sessionModulos = null;   // módulos liberados pelo Admin (null = padrão do perfil)
 // Módulos de Administração que o Admin pode liberar para outra pessoa (Usuários e Licenças continuam só do Admin).
-const ADMIN_EXCLUSIVOS = new Set(['admin-usuarios', 'admin-lic', 'admin-itens']);
+const ADMIN_EXCLUSIVOS = new Set(['admin-usuarios', 'admin-lic']);
 const TEMPO_TRAVA_MIN = { admin: 40, fiscal: 60, contabil: 60 };
 function _sessaoPublica() {
   const s = auth.sessao();
@@ -4072,9 +4072,9 @@ ipcMain.handle('ncm:buscar', (_evt, { texto }) => _ncmPode(async () => {
   return { res };
 }));
 
-// Análise de Itens (só o Admin): SPED do cliente × SPED Fiscal do Domínio do mesmo mês — entradas item a item e saídas nota
+// Análise de Itens (toda a equipe do Fiscal, pedido do Rafael 30/11/2026): SPED do cliente × SPED Fiscal do Domínio do mesmo mês — entradas item a item e saídas nota
 // a nota (python/analise_itens.py). Só lê os arquivos.
-ipcMain.handle('itens:escolher', (_evt, { qual }) => _adm(async () => {
+ipcMain.handle('itens:escolher', (_evt, { qual }) => _ncmPode(async () => {
   const r = await dialog.showOpenDialog(mainWindow, {
     title: qual === 'dominio' ? 'SPED Fiscal gerado pelo Domínio (.txt)' : 'SPED Fiscal do cliente (.txt)',
     filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }], properties: ['openFile'],
@@ -4084,7 +4084,7 @@ ipcMain.handle('itens:escolher', (_evt, { qual }) => _adm(async () => {
 }));
 // Gera um SPED NOVO do Domínio com o código e a descrição dos itens de entrada iguais aos do cliente (0200 cadastrado
 // quando falta). O arquivo do Domínio escolhido nunca é alterado.
-ipcMain.handle('itens:corrigir', (_evt, { cliente, dominio }) => _adm(async () => {
+ipcMain.handle('itens:corrigir', (_evt, { cliente, dominio }) => _ncmPode(async () => {
   if (!cliente || !dominio) throw new Error('Selecione os dois arquivos: o SPED do cliente e o SPED do Domínio.');
   const pad = path.join(path.dirname(dominio), path.basename(dominio).replace(/\.txt$/i, '') + '_corrigido.txt');
   const r = await dialog.showSaveDialog(mainWindow, { title: 'Salvar o SPED do Domínio corrigido', defaultPath: pad,
@@ -4112,7 +4112,7 @@ ipcMain.handle('itens:corrigir', (_evt, { cliente, dominio }) => _adm(async () =
   shell.showItemInFolder(r.filePath);
   return { res, arquivo: r.filePath, tamanho: final };
 }));
-ipcMain.handle('itens:analisar', (_evt, { cliente, dominio }) => _adm(async () => {
+ipcMain.handle('itens:analisar', (_evt, { cliente, dominio }) => _ncmPode(async () => {
   if (!cliente || !dominio) throw new Error('Selecione os dois arquivos: o SPED do cliente e o SPED do Domínio.');
   const saida = path.join(os.tmpdir(), `fc_itens_${Date.now()}.json`);
   await runFiscal(['analise-itens', '--cliente', cliente, '--dominio', dominio, '--json', saida], saida);
