@@ -1,5 +1,5 @@
 'use strict';
-// Consulta automática da SEFIN-RO, em dias úteis, no primeiro FiscoCont+ aberto que tenha o e-CPF do contador
+// Consulta automática da SEFIN-RO, TODOS OS DIAS (inclusive sábado, domingo e feriado — pedido do Rafael, 30/11/2026), no primeiro FiscoCont+ aberto que tenha o e-CPF do contador
 // instalado (de qualquer usuário com acesso aos módulos):
 //   • Fisconforme: 07:45, 10:45, 13:45 e 16:45 (4x).
 //   • DAREs em aberto (Débitos e DARE): 07:45, 09:45, 11:45, 13:45, 15:45 e 17:45 (6x).
@@ -20,7 +20,7 @@ const fisc = require('./fisconforme');
 const dare = require('./dare');
 const giam = require('./giam');
 
-// horários (dias úteis, hora do computador)
+// horários (todos os dias, hora do computador)
 const HORARIOS = ['07:45', '10:45', '13:45', '16:45'];                       // Fisconforme
 const HORARIOS_D = ['07:45', '09:45', '11:45', '13:45', '15:45', '17:45'];    // DAREs em aberto (Débitos e DARE)
 const HORARIOS_PG = ['08:15', '10:15', '12:30', '14:30', '16:15', '18:00'];   // DAREs pagos (Conta Corrente)
@@ -68,8 +68,6 @@ function _grade() {
 
 // slots com a janela aberta agora (pode haver um de débitos e um de pagos ao mesmo tempo)
 function slotsAtuais(agora = new Date()) {
-  const dia = agora.getDay();
-  if (dia === 0 || dia === 6) return [];                         // só dias úteis
   const m = agora.getHours() * 60 + agora.getMinutes();
   const data = `${agora.getFullYear()}${_2(agora.getMonth() + 1)}${_2(agora.getDate())}`;
   return _grade().filter((g) => m >= _min(g.h) && m < g.fim).sort((a, b) => _min(a.h) - _min(b.h))
@@ -201,7 +199,6 @@ function estado() {
 function _proximoGiam(agora = new Date()) {
   for (let k = 0; k < 8; k++) {
     const d = new Date(agora); d.setDate(d.getDate() + k);
-    if (d.getDay() === 0 || d.getDay() === 6) continue;
     const [hh, mm] = HORARIOS_G[0].split(':').map(Number); const x = new Date(d); x.setHours(hh, mm, 0, 0);
     if (x > agora) return x.toISOString();
   }
@@ -210,7 +207,6 @@ function _proximoGiam(agora = new Date()) {
 function _proximo(agora = new Date()) {
   for (let k = 0; k < 8; k++) {
     const d = new Date(agora); d.setDate(d.getDate() + k);
-    if (d.getDay() === 0 || d.getDay() === 6) continue;
     for (const g of _grade().sort((a, b) => _min(a.h) - _min(b.h))) {
       const [hh, mm] = g.h.split(':').map(Number);
       const x = new Date(d); x.setHours(hh, mm, 0, 0);

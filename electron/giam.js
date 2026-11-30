@@ -14,7 +14,7 @@
 //            - nenhuma GIAM/SPED nos últimos 12 meses → "Sem entregas" (inscrição provavelmente baixada), fora da conferência;
 //            - entregava e não entregou esta competência → "Não processado" (alarme).
 //   4. resultado na nuvem (giam/<AAAA-MM>_<IE>), visto pela equipe na tela "Recibos GIAM/SPED".
-// Roda sozinho 1x por dia útil às 08:00 (agenda_sefin, num só computador com o e-CPF do contador) ou no botão.
+// Roda sozinho 1x por dia (todos os dias) às 08:00 (agenda_sefin, num só computador com o e-CPF do contador) ou no botão.
 // O passo a passo fica no fisconforme_log.txt (mesma janela do portal) e a última tela em giam_ultima.png.
 
 const fs = require('fs');

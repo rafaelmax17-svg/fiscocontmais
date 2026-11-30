@@ -1,5 +1,5 @@
 'use strict';
-// Conferência automática da EFD-Reinf: 1x por dia útil às 12:00 (até as 18:00, se nenhum computador estava aberto ao
+// Conferência automática da EFD-Reinf: 1x por dia (todos os dias, inclusive fim de semana e feriado) às 12:00 (até as 18:00, se nenhum computador estava aberto ao
 // meio-dia), no primeiro FiscoCont+ aberto que tenha o certificado do escritório instalado e acesso ao módulo.
 // • A vez do dia fica na nuvem (agenda_reinf/<AAAAMMDD>): só um computador confere; os outros veem o resultado.
 // • Competência conferida: o mês anterior (a REINF de outubro é enviada em novembro).
@@ -23,7 +23,6 @@ function init(deps) {
 }
 function compAnterior(d = new Date()) { const x = new Date(d.getFullYear(), d.getMonth() - 1, 1); return `${x.getFullYear()}-${_2(x.getMonth() + 1)}`; }
 function _janela(agora = new Date()) {
-  if (agora.getDay() === 0 || agora.getDay() === 6) return null;
   const m = agora.getHours() * 60 + agora.getMinutes();
   if (m < _min(HORA) || m >= _min(FIM)) return null;
   return `${agora.getFullYear()}${_2(agora.getMonth() + 1)}${_2(agora.getDate())}`;
@@ -81,7 +80,6 @@ async function tick() {
 function proxima(agora = new Date()) {
   for (let k = 0; k < 8; k++) {
     const d = new Date(agora); d.setDate(d.getDate() + k);
-    if (d.getDay() === 0 || d.getDay() === 6) continue;
     const x = new Date(d); x.setHours(12, 0, 0, 0);
     if (x > agora) return x.toISOString();
   }

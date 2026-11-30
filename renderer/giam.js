@@ -2,7 +2,7 @@
 // Recibos GIAM/SPED Fiscal (SEFIN-RO): o recibo de processamento de cada inscrição na competência, salvo na pasta do
 // cliente (Relatórios › AAAA › MM). Sem recibo: "Não processado". Fora da conferência (não é alarme): Simples Nacional,
 // CNPJ baixado antes da competência e inscrição sem nenhuma entrega nos últimos 12 meses.
-// O sistema verifica sozinho 1x por dia útil às 08:00 (um computador com o e-CPF do contador) ou no botão.
+// O sistema verifica sozinho 1x por dia (todos os dias) às 08:00 (um computador com o e-CPF do contador) ou no botão.
 (function () {
   const e = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const compBr = (c) => (c ? `${c.slice(5, 7)}/${c.slice(0, 4)}` : '');
@@ -66,7 +66,7 @@
           <td>${x.status === 'processado' ? `<button class="gm-ab" data-arq="${e(x.arquivo)}">📄 Abrir recibo</button><small title="${e(x.arquivo)}">${x.cliente ? 'pasta do cliente · Relatórios' : 'pasta da empresa não encontrada · Notas Automáticas'}</small>`
             : x.status === 'nao_processado' ? `<span class="gm-np">a SEFIN não tem recibo desta competência${x.ultimaRef ? ` · última entrega: ref. ${refBr(x.ultimaRef)}` : ''}${x.msg && /Receita/.test(x.msg) ? ` · ${e(x.msg)}` : ''}</span>`
             : x.status === 'erro' ? `<span class="gm-np">${e(x.erro || 'erro')}</span>` : FORA.includes(x.status) ? `<span class="gm-fo">${e(x.msg || 'fora da conferência')}</span>` : '—'}</td></tr>`).join('')}</tbody></table>`
-          : `<div class="rf-vz">${m.ultimaLeitura ? 'Nenhuma inscrição na lista.' : 'Clique em "Verificar recibos agora" — o sistema também verifica sozinho todo dia útil às 8h.'}</div>`}</div>`;
+          : `<div class="rf-vz">${m.ultimaLeitura ? 'Nenhuma inscrição na lista.' : 'Clique em "Verificar recibos agora" — o sistema também verifica sozinho todos os dias às 8h.'}</div>`}</div>`;
     ligar(); animar();
   }
   function animar() {

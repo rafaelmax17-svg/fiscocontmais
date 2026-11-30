@@ -302,7 +302,7 @@
           <div class="fh-lg">${faixas.map((f) => `<div><span><i style="background:${corTopo(f.cor)}"></i>${f.t}</span><b>${f.n}</b></div>`).join('')}</div>
           <div class="fh-ks">${kp('novas', c.novas, 'Novas na última leitura')}${kp('contestado', c.contestado, 'Contestadas')}${kp('indeferido', c.indeferido, 'Indeferidas · regularizar')}${kp('resolvido', c.resMes, 'Resolvidas no mês')}</div></div>
         <div class="fh-dir">${btns}${grafico(notif, meta, pend)}
-          <small class="fh-rod">Última leitura ${e(quando)}${meta.por ? ' · ' + e(meta.por) : ''} · automática em dias úteis às 07:45, 10:45, 13:45 e 16:45 · o sistema consulta só as listas, sem abrir a notificação</small></div>
+          <small class="fh-rod">Última leitura ${e(quando)}${meta.por ? ' · ' + e(meta.por) : ''} · automática todos os dias às 07:45, 10:45, 13:45 e 16:45 · o sistema consulta só as listas, sem abrir a notificação</small></div>
       </div>` : `<div class="fh-hero${anima ? ' fh-in' : ''}"><div>${titulo}<h2 class="fh-h2">Notificações do Fisconforme</h2></div><div>${btns}</div></div>`}
       ${F.semCert ? `<div class="fc-alerta"><b>O certificado do contador não está instalado neste computador.</b> Você está vendo a última leitura salva. Para ler de novo ou visualizar uma notificação no portal, use um computador com o e-CPF do contador instalado. Nada foi consultado.</div>` : ''}
       <div class="fc-prog" id="fcProg"${F.lendo ? '' : ' hidden'}><i></i><span>${e(F.lendo ? (F.progTxt || 'Lendo…') : '')}</span></div>
