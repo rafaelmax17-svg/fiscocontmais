@@ -1,5 +1,5 @@
 'use strict';
-// Levantamento Contador EMPRESAS-SEFIN (só o Admin): lê o contador informado em cada empresa no Portal do Contribuinte da
+// Levantamento Contador EMPRESAS-SEFIN (Admin e quem o Admin liberar em Usuários › Módulos): lê o contador informado em cada empresa no Portal do Contribuinte da
 // SEFIN-RO (Alteração de contador) e cadastra o contador nas que estão sem — só quando o Admin confirma.
 // Antes, confere a lista de clientes (planilha) com as procurações válidas no SSO da SEFIN (Recebidas e Emitidas).
 (function () {
@@ -86,7 +86,7 @@
     const semSel = lista().filter((x) => x.situacao === 'sem' && S.sel.has(ieDe(x))).length;
     const k = (f, n, l, cls) => `<div class="ct-kc ${cls} ${S.filtro === f ? 'on' : ''}" data-f="${f}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
     raiz.innerHTML = `<div class="ct">
-      <div class="ct-hd"><img src="img/menu/m-admin-contador.png" alt=""><div><h2>Levantamento Contador EMPRESAS-SEFIN</h2>
+      <div class="ct-hd"><img src="img/menu/m-fiscal-contador.png" alt=""><div><h2>Levantamento Contador EMPRESAS-SEFIN</h2>
         <div class="sub">SEFIN-RO · procurações no SSO e Alteração de contador no Portal do Contribuinte · com o certificado do contador</div></div></div>
       <div class="ct-bar"><div class="ct-who">${c.ok ? `Contador do certificado: <b>${e(c.nome || 'e-CPF escolhido no Fisconforme')}</b> · CPF ${e(c.mascara)} <small>(lido do certificado)</small>`
         : '<b style="color:#b42318">Escolha o certificado (e-CPF) do contador no módulo Fisconforme.</b>'}

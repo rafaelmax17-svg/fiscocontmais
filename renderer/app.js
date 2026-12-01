@@ -569,7 +569,7 @@ function switchView(name) {
   if (name === 'fiscal-mit') { $('#view-fiscal-mit').hidden = false; $('#empty').hidden = true; if (window._mitEntrar) window._mitEntrar(); return; }
   if (name === 'fiscal-dare') { $('#view-fiscal-dare').hidden = false; $('#empty').hidden = true; if (window._dareEntrar) window._dareEntrar(); return; }
   if (name === 'admin-planilhas') { $('#view-admin-planilhas').hidden = false; $('#empty').hidden = true; if (window._planEntrar) window._planEntrar(); return; }
-  if (name === 'admin-contador') { $('#view-admin-contador').hidden = false; $('#empty').hidden = true; if (window._ctEntrar) window._ctEntrar(); return; }
+  if (name === 'fiscal-contador') { $('#view-fiscal-contador').hidden = false; $('#empty').hidden = true; if (window._ctEntrar) window._ctEntrar(); return; }
   if (name === 'fiscal-itens') { $('#view-fiscal-itens').hidden = false; $('#empty').hidden = true; if (window._itensEntrar) window._itensEntrar(); return; }
   if (name === 'fiscal-ncm') { $('#view-fiscal-ncm').hidden = false; $('#empty').hidden = true; if (window._ncmEntrar) window._ncmEntrar(); return; }
   if (name === 'fiscal-nfechave') { $('#view-fiscal-nfechave').hidden = false; $('#empty').hidden = true; if (window._nfechEntrar) window._nfechEntrar(); return; }
@@ -4213,12 +4213,13 @@ function catalogoModulos() {
   const nomeGrupo = { fiscal: 'Fiscal', contabil: 'Contábil', 'admin-only': 'Administração' };
   return [...document.querySelectorAll('.nav .nav-item[data-view]')].map((b) => ({
     view: b.dataset.view, grupo: b.dataset.group, grupoNome: nomeGrupo[b.dataset.group] || b.dataset.group,
-    nome: (b.querySelector('span') || b).textContent.trim(),
+    nome: (b.querySelector('span') || b).textContent.trim(), soLiberado: b.hasAttribute('data-liberar'),
   }));
 }
 function modulosPadrao(perfil) {
-  return catalogoModulos().filter((m) => (perfil === 'admin') || (perfil === 'fiscal' && m.grupo === 'fiscal')
-    || (perfil === 'contabil' && m.grupo === 'contabil')).map((m) => m.view);
+  // módulos com data-liberar (ex.: Levantamento Contador) ficam fora do padrão: só com o Admin marcando em Usuários › Módulos
+  return catalogoModulos().filter((m) => (perfil === 'admin') || (!m.soLiberado && ((perfil === 'fiscal' && m.grupo === 'fiscal')
+    || (perfil === 'contabil' && m.grupo === 'contabil')))).map((m) => m.view);
 }
 let MODULOS = null;      // null = padrão do perfil
 // Módulo liberado para esta pessoa: Admin sempre; demais, se o Admin marcou o módulo em Usuários › Módulos.
@@ -4237,7 +4238,7 @@ function applyRole(role, modulos) {
   if (role !== 'admin' && MODULOS) {
     const ok = new Set(MODULOS);
     $$('.nav .nav-item[data-view]').forEach((b) => {
-      const exclusivo = ['admin-usuarios', 'admin-lic', 'admin-integra', 'admin-contador'].includes(b.dataset.view);
+      const exclusivo = ['admin-usuarios', 'admin-lic', 'admin-integra'].includes(b.dataset.view);
       const sempre = ['manual-fiscal', 'fiscal-ncm', 'fiscal-itens'].includes(b.dataset.view) && !hideFiscal;     // manual, consulta de NCM e Análise de Itens valem para todo o Fiscal
       b.classList.toggle('role-hidden', exclusivo || (!sempre && !ok.has(b.dataset.view)));
     });
@@ -4251,6 +4252,8 @@ function applyRole(role, modulos) {
       h.classList.toggle('role-hidden', !algum);
     });
   }
+  // módulos que só aparecem com liberação do Admin (Usuários › Módulos), mesmo no padrão do perfil
+  $$('.nav .nav-item[data-liberar]').forEach((b) => b.classList.toggle('role-hidden', role !== 'admin' && !(Array.isArray(MODULOS) && MODULOS.includes(b.dataset.view))));
   // Conciliação de Fornecedores: liberada só pro Admin por enquanto (ainda
   // testando com o Rafael) — os outros papéis veem o item, mas travado com
   // o selo "EM BREVE" em vez de sumir, diferente do admin-only comum.
@@ -4961,7 +4964,7 @@ function usrMostraSenha(nome, email, senha, novo) {
   $('#usrOkSenha').addEventListener('click', () => { m.hidden = true; });
 }
 function usrModulos(u) {
-  const cat = catalogoModulos().filter((x) => !['admin-usuarios', 'admin-lic', 'admin-integra', 'admin-contador'].includes(x.view));
+  const cat = catalogoModulos().filter((x) => !['admin-usuarios', 'admin-lic', 'admin-integra'].includes(x.view));
   const marcados = new Set(u.modulos || modulosPadrao(u.perfil));
   const grupos = [...new Set(cat.map((x) => x.grupoNome))];
   const m = usrModal(`

@@ -230,9 +230,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['nome', 'validade', 'tipo', 'em']);
     }
 
-    // Levantamento Contador EMPRESAS-SEFIN (só o Admin): lista de clientes, procurações e contador por IE.
+    // Levantamento Contador EMPRESAS-SEFIN: lista de clientes, procurações e contador por IE.
+    // Admin e quem o Admin liberou (módulo "fiscal-contador" na lista de módulos) — nunca pelo padrão do perfil.
     match /contador_sefin/{doc} {
-      allow read, write: if admin();
+      allow read, write: if admin() || (ativo() && cadastro().get('modulos', null) != null && 'fiscal-contador' in cadastro().modulos);
     }
 
     // qualquer outra coleção: fechada

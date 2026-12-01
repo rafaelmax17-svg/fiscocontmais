@@ -1,5 +1,5 @@
 'use strict';
-// Levantamento Contador EMPRESAS-SEFIN (só o Admin) — pedido do Rafael, 01/12/2026.
+// Levantamento Contador EMPRESAS-SEFIN — pedido do Rafael, 01/12/2026. Admin e quem o Admin liberar (Usuários › Módulos).
 //
 // Portal do Contribuinte da SEFIN-RO → "Alteração de contador" (https://portalcontribuinte.sefin.ro.gov.br/app/alteracaocontador/),
 // com o e-CPF do contador (a mesma entrada do Fisconforme e dos DAREs):
@@ -42,7 +42,7 @@ let D = null;                 // { userData, notificar(canal, dados) }
 function init(deps) { D = deps; }
 
 function _ehAdmin() { const s = auth.sessao(); return !!(s && s.perfil === 'admin'); }
-function _exige() { if (!_ehAdmin()) throw new Error('Acesso restrito ao Admin.'); }
+function _exige() { if (!_ehAdmin() && !(D && D.pode && D.pode())) throw new Error('Este módulo não está liberado para você. Peça ao Admin para liberar em Usuários › Módulos.'); }
 function _fs() { const db = auth.db(); if (!db) throw new Error('Entre com o seu usuário.'); return { db, f: auth.fsMod() }; }
 const _sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const _so = (s) => String(s || '').replace(/\D/g, '');

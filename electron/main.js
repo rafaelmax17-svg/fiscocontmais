@@ -463,7 +463,7 @@ let sessionRole = null;   // perfil da sessão atual (trava os módulos exclusiv
 let sessionLocked = false;
 let sessionModulos = null;   // módulos liberados pelo Admin (null = padrão do perfil)
 // Módulos de Administração que o Admin pode liberar para outra pessoa (Usuários e Licenças continuam só do Admin).
-const ADMIN_EXCLUSIVOS = new Set(['admin-usuarios', 'admin-lic', 'admin-contador']);
+const ADMIN_EXCLUSIVOS = new Set(['admin-usuarios', 'admin-lic']);
 const TEMPO_TRAVA_MIN = { admin: 40, fiscal: 60, contabil: 60 };
 function _sessaoPublica() {
   const s = auth.sessao();
@@ -640,13 +640,14 @@ const _dare = async (fn) => {
   if (sessionLocked) return { error: 'Sessão travada: digite a senha para continuar.' };
   try { return { ok: true, ...(await fn()) }; } catch (e) { return { error: String(e.message || e) }; }
 };
-// Levantamento Contador EMPRESAS-SEFIN (só o Admin) — electron/contador_sefin.js
+// Levantamento Contador EMPRESAS-SEFIN (Admin e quem o Admin liberar: módulo fiscal-contador) — electron/contador_sefin.js
 const contadorSefin = require('./contador_sefin');
-contadorSefin.init({ userData: () => app.getPath('userData'), notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} } });
-ipcMain.handle('contador:ler', () => _adm(() => contadorSefin.ler()));
-ipcMain.handle('contador:dados', () => _adm(() => contadorSefin.dados()));
-ipcMain.handle('contador:cadastrar', (_evt, o) => _adm(() => contadorSefin.cadastrar(o || {})));
-ipcMain.handle('contador:importar', () => _adm(async () => {
+contadorSefin.init({ pode: () => _podeModulo('fiscal-contador'), userData: () => app.getPath('userData'), notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} } });
+const _ctMod = _mod('fiscal-contador');
+ipcMain.handle('contador:ler', () => _ctMod(() => contadorSefin.ler()));
+ipcMain.handle('contador:dados', () => _ctMod(() => contadorSefin.dados()));
+ipcMain.handle('contador:cadastrar', (_evt, o) => _ctMod(() => contadorSefin.cadastrar(o || {})));
+ipcMain.handle('contador:importar', () => _ctMod(async () => {
   const r = await dialog.showOpenDialog(mainWindow, { title: 'Lista de clientes (planilha)', filters: [{ name: 'Planilha Excel', extensions: ['xlsx'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths || !r.filePaths[0]) return { cancelado: true };
   return contadorSefin.importarClientes(r.filePaths[0]);
