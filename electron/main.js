@@ -463,7 +463,7 @@ let sessionRole = null;   // perfil da sessão atual (trava os módulos exclusiv
 let sessionLocked = false;
 let sessionModulos = null;   // módulos liberados pelo Admin (null = padrão do perfil)
 // Módulos de Administração que o Admin pode liberar para outra pessoa (Usuários e Licenças continuam só do Admin).
-const ADMIN_EXCLUSIVOS = new Set(['admin-usuarios', 'admin-lic']);
+const ADMIN_EXCLUSIVOS = new Set(['admin-usuarios', 'admin-lic', 'admin-contador']);
 const TEMPO_TRAVA_MIN = { admin: 40, fiscal: 60, contabil: 60 };
 function _sessaoPublica() {
   const s = auth.sessao();
@@ -640,6 +640,12 @@ const _dare = async (fn) => {
   if (sessionLocked) return { error: 'Sessão travada: digite a senha para continuar.' };
   try { return { ok: true, ...(await fn()) }; } catch (e) { return { error: String(e.message || e) }; }
 };
+// Levantamento Contador EMPRESAS-SEFIN (só o Admin) — electron/contador_sefin.js
+const contadorSefin = require('./contador_sefin');
+contadorSefin.init({ userData: () => app.getPath('userData'), notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} } });
+ipcMain.handle('contador:ler', () => _adm(() => contadorSefin.ler()));
+ipcMain.handle('contador:dados', () => _adm(() => contadorSefin.dados()));
+ipcMain.handle('contador:cadastrar', (_evt, o) => _adm(() => contadorSefin.cadastrar(o || {})));
 // consulta automática da SEFIN (Fisconforme + Débitos): 4x por dia, no primeiro FiscoCont+ aberto com o e-CPF do contador
 const agendaSefin = require('./agenda_sefin');
 agendaSefin.init({ notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} } });
