@@ -10,7 +10,13 @@
 //     Preenche a Data Início da Escrituração (padrão 01/01/2026; se já houver uma data, ela fica) e o CPF do contador,
 //     clica em "Salvar Alterações" e confere abrindo a empresa de novo. Empresa com outro contador nunca é alterada.
 //   • O CPF do contador NÃO fica no código: vem do e-CPF escolhido no Fisconforme (configuração deste computador).
-// Guarda o resultado na nuvem (coleção contador_sefin: um documento por IE + _meta).
+//   • PROCURAÇÕES (antes do levantamento, pedido do Rafael): lê no SSO da SEFIN (sitafe-sso · Procurações) as abas
+//     "Proc. Recebidas" (as eletrônicas) e "Proc. Emitidas" (as anteriores, de antes de serem eletrônicas) e cruza com a
+//     lista de clientes (planilha carregada pelo Admin): empresa pelo CNPJ completo (cada filial com o seu) ou pela IE;
+//     pessoa física pela IE ou pelo CPF. Só vale procuração com status "Válida", sem revogação/renúncia e não vencida.
+//     O levantamento do contador só roda para quem tem procuração válida e IE.
+//   • A lista de clientes fica só na nuvem (o código é público): nunca no repositório.
+// Guarda o resultado na nuvem (coleção contador_sefin: um documento por IE + _meta, _clientes e _procuracoes).
 
 const fs = require('fs');
 const path = require('path');
@@ -26,7 +32,10 @@ const SSO_PORTAL = [
   'https://sitafesec-sso-int.sefin.ro.gov.br/acesso_externo/acesso_digital?request_url='
     + encodeURIComponent(URL_ALT) + '&login_template=default',
 ];
+const URL_PROC = 'https://sitafe-sso.sefin.ro.gov.br/acesso_externo/procuracoes/';
+const ABAS_PROC = [['recebidas', 'Proc. Recebidas', /proc\.?\s*recebidas/i], ['emitidas', 'Proc. Emitidas', /proc\.?\s*emitidas/i]];
 const COL = 'contador_sefin';
+const ESPECIAIS = new Set(['_meta', '_clientes', '_procuracoes']);
 const CANAL = 'contador:progresso';
 
 let D = null;                 // { userData, notificar(canal, dados) }
@@ -37,7 +46,9 @@ function _exige() { if (!_ehAdmin()) throw new Error('Acesso restrito ao Admin.'
 function _fs() { const db = auth.db(); if (!db) throw new Error('Entre com o seu usuário.'); return { db, f: auth.fsMod() }; }
 const _sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const _so = (s) => String(s || '').replace(/\D/g, '');
-const _mesmaIE = (a, b) => _so(a).replace(/^0+/, '') === _so(b).replace(/^0+/, '');
+const _ie0 = (s) => _so(s).replace(/^0+/, '');
+const _mesmaIE = (a, b) => !!_ie0(a) && _ie0(a) === _ie0(b);
+const _N = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
 function _prog(txt, extra) { try { D.notificar(CANAL, { txt, ...(extra || {}) }); } catch (_) {} }
 
 // contador em uso = o e-CPF escolhido no Fisconforme (nunca gravado no código)
@@ -133,12 +144,228 @@ const JS_POS = `(() => { ${JS_BASE}
     .filter(vis).map((e) => limpa(e.innerText)).filter((x) => x && x.length < 300);
   return { msgs: msgs.concat(avisos).slice(0, 5) }; })()`;
 
+// ------------------------------------------------------------------ procurações (SSO da SEFIN)
+// Tabela com as colunas CPF/CNPJ PROCURADOR · NOME/RAZÃO SOCIAL · CPF · CNPJ · IE · DT EXPIRAÇÃO · DT REVOGAÇÃO · DT RENÚNCIA · STATUS.
+// As colunas são achadas pelo título (a ordem pode mudar). Devolve também a paginação.
+const JS_PROC = `(() => { ${JS_BASE}
+  const N = (s) => limpa(s).toUpperCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
+  const txt = document.body ? document.body.innerText : '';
+  let alvo = null, m = null, hs = [], hr = null;
+  for (const t of document.querySelectorAll('table')) {
+    if (!vis(t)) continue;
+    hr = t.querySelector('thead tr') || t.querySelector('tr');
+    if (!hr) continue;
+    hs = [...hr.children].map((c) => N(c.innerText));
+    if (!hs.some((h) => /STATUS|SITUACAO/.test(h)) || !hs.some((h) => /^(IE|CNPJ|INSCRICAO)/.test(h))) continue;
+    m = {};
+    const poe = (k, i) => { if (m[k] == null) m[k] = i; };
+    hs.forEach((h, i) => {
+      if (/PROCURADOR/.test(h)) poe('proc', i);
+      else if (/^NOME|RAZAO/.test(h)) poe('nome', i);
+      else if (h === 'CPF') poe('cpf', i);
+      else if (h === 'CNPJ') poe('cnpj', i);
+      else if (h === 'IE' || /^INSCRICAO/.test(h)) poe('ie', i);
+      else if (/EXPIRA/.test(h)) poe('exp', i);
+      else if (/REVOGA/.test(h)) poe('rev', i);
+      else if (/RENUNCIA/.test(h)) poe('ren', i);
+      else if (/STATUS|SITUACAO/.test(h)) poe('status', i);
+    });
+    alvo = t; break;
+  }
+  const ativa = [...document.querySelectorAll('.active, [aria-selected=true], [aria-current]')].filter(vis).map((e) => limpa(e.innerText)).filter((x) => x && x.length < 40).join(' | ');
+  if (!alvo) {
+    const vazio = /procura/i.test(txt) && /nenhum(a)?\\s+(registro|resultado|procura|informa)/i.test(txt);
+    return vazio ? { ok: true, linhas: [], vazio: true, url: location.href, ativa } : null;
+  }
+  const linhas = [...alvo.querySelectorAll('tr')].filter((tr) => tr !== hr).map((tr) => {
+    const td = [...tr.children].filter((c) => c.tagName === 'TD');
+    if (td.length < 4) return null;
+    const v = (k) => (m[k] != null && td[m[k]] ? limpa(td[m[k]].innerText) : '');
+    return { proc: v('proc'), nome: v('nome'), cpf: v('cpf'), cnpj: v('cnpj'), ie: v('ie'), exp: v('exp'), rev: v('rev'), ren: v('ren'), status: v('status'),
+      cel: td.map((c) => limpa(c.innerText)).join(' | ') };
+  }).filter(Boolean);
+  const pags = [...document.querySelectorAll('.pagination a[href*="page="], a.page-link[href*="page="]')].map((a) => +(((a.getAttribute('href') || '').match(/page=(\\d+)/) || [])[1] || 1));
+  const dt = [...document.querySelectorAll('select[name$="_length"], .dataTables_length select')].filter(vis)[0];
+  const prox = [...document.querySelectorAll('a, button, li')].filter(vis).find((e) => /^(pr[oó]xim[oa]|next|seguinte|›|»)$/i.test(limpa(e.innerText || e.getAttribute('aria-label') || '')));
+  const proxOff = !prox || prox.disabled || /disabled/.test(prox.className + ' ' + ((prox.parentElement || {}).className || '')) || prox.getAttribute('aria-disabled') === 'true';
+  return { ok: true, linhas, hs, url: location.href, ativa, max: pags.length ? Math.max(1, ...pags) : 1,
+    dt: dt ? [...dt.options].map((o) => o.value) : null, temProx: !proxOff, assin: linhas.length ? linhas[0].cel + '#' + linhas[linhas.length - 1].cel : '' }; })()`;
+
+const JS_PROC_TUDO = `(() => { ${JS_BASE}
+  const dt = [...document.querySelectorAll('select[name$="_length"], .dataTables_length select')].filter(vis)[0];
+  if (!dt) return false;
+  const vs = [...dt.options].map((o) => o.value);
+  const alvo = vs.includes('-1') ? '-1' : vs.slice().sort((a, b) => (+b) - (+a))[0];
+  if (!alvo || dt.value === alvo) return false;
+  setv(dt, alvo); return true; })()`;
+
+const JS_PROC_PROX = `(() => { ${JS_BASE}
+  const p = [...document.querySelectorAll('a, button, li')].filter(vis).find((e) => /^(pr[oó]xim[oa]|next|seguinte|›|»)$/i.test(limpa(e.innerText || e.getAttribute('aria-label') || '')));
+  if (!p) return false; (p.querySelector('a, button') || p).click(); return true; })()`;
+
+const jsClicaAba = (re) => `(() => { ${JS_BASE}
+  const a = [...document.querySelectorAll('a, button, li, [role=tab], .nav-link')].filter(vis).find((e) => ${re}.test(limpa(e.innerText)) && limpa(e.innerText).length < 40);
+  if (!a) return false; (a.tagName === 'LI' && a.querySelector('a') ? a.querySelector('a') : a).click(); return true; })()`;
+
+const JS_CLICA_CERT = `(() => { const vis = (e) => !!(e && (e.offsetWidth || e.offsetHeight));
+  const a = [...document.querySelectorAll('a, button, li, [role=tab], .nav-link')].filter(vis).find((e) => /cert\\.?\\s*digital|e-?cpf/i.test(e.innerText || ''));
+  if (a) { a.click(); return true; } return false; })()`;
+
+// abre a aba (recebidas/emitidas) e espera a tabela; entra pelo certificado se o SSO pedir
+async function _abrirProc(aba, rot, reAba) {
+  const url = URL_PROC + aba;
+  const alts = [
+    `https://sitafe-sso.sefin.ro.gov.br/acesso_externo/acesso_digital?request_url=${encodeURIComponent(url)}&login_template=default`,
+    `https://sitafesec-sso-int.sefin.ro.gov.br/acesso_externo/acesso_digital?request_url=${encodeURIComponent(url)}&login_template=default`,
+    url,
+  ];
+  await P.vai(url, 45000);
+  const ate = Date.now() + 120000;
+  let tent = 0, entrar = 0, cert = 0, abas = 0, ult = '';
+  while (Date.now() < ate) {
+    const x = await _espera(JS_PROC, 6000, 800);
+    if (x) {
+      const naAba = new RegExp(`/${aba}`, 'i').test(x.r.url) || reAba.test(x.r.ativa || '');
+      if (naAba) return x;
+      if (abas < 2 && (await _jsF(jsClicaAba(String(reAba))))) { abas++; P.log(`procurações: clicou em "${rot}"`); await _sleep(2500); continue; }
+      P.log(`procurações: não confirmei a aba "${rot}" (${x.r.url} · ativa: ${x.r.ativa || '—'}) — usando a tabela aberta`);
+      return x;
+    }
+    const u = new URL(P.win().webContents.getURL() || 'about:blank');
+    if (P.ehSso(u.host)) {
+      const st = await P.js(P.JS_ESTADO_LOGIN).catch(() => null);
+      if (st && st.texto !== ult) { P.log(`SSO (procurações): ${st.texto}`); ult = st.texto; }
+      if (st && st.captcha) throw new Error('O SSO da SEFIN pediu captcha na entrada e o levantamento parou. Entre uma vez pelo navegador e tente de novo depois.');
+      if (st && st.temEntrar && entrar < 3) { await P.js(P.JS_CLICA_ENTRAR); entrar++; P.log('procurações: clicou em Entrar'); await _sleep(3000); continue; }
+      if (st && st.temAba && !st.mostraCpf && cert < 2) { await P.js(JS_CLICA_CERT); cert++; P.log('procurações: escolheu a entrada por certificado'); await _sleep(2500); continue; }
+      if (abas < 2 && (await _jsF(jsClicaAba(String(reAba))))) { abas++; P.log(`procurações: clicou em "${rot}"`); await _sleep(2500); continue; }
+    }
+    if (tent < alts.length) { P.log(`procurações: abrindo ${rot} (${tent + 1})`); await P.vai(alts[tent++], 60000); continue; }
+    await _sleep(1500);
+  }
+  await _print(`contador_procuracoes_${aba}.png`);
+  throw new Error(`Não consegui abrir a lista de procurações (${rot}) no SSO da SEFIN. Ligue "Mostrar a janela da consulta" no Fisconforme e tente de novo para ver onde parou. `
+    + `O print da última tela ficou em "contador_procuracoes_${aba}.png" e o passo a passo em "fisconforme_log.txt", na pasta de dados do FiscoCont+.`);
+}
+
+async function _lerAba(aba, rot, reAba) {
+  _prog(`Lendo as procurações · ${rot}…`);
+  let x = await _abrirProc(aba, rot, reAba);
+  P.log(`procurações ${rot}: colunas ${(x.r.hs || []).join(' | ') || '—'}`);
+  if (x.r.dt && (await _jsF(JS_PROC_TUDO))) { await _sleep(2500); x = (await _espera(JS_PROC, 15000)) || x; }
+  const out = [], vistos = new Set();
+  const junta = (r) => { for (const l of r.linhas || []) { if (vistos.has(l.cel)) continue; vistos.add(l.cel); out.push({ ...l, aba }); } };
+  junta(x.r);
+  if (x.r.max > 1) {
+    const base = x.r.url.replace(/([?&])page=\d+&?/, '$1').replace(/[?&]$/, '');
+    for (let p = 2; p <= Math.min(x.r.max, 80); p++) {
+      _prog(`Lendo as procurações · ${rot} · página ${p} de ${x.r.max}…`);
+      await P.vai(`${base}${base.includes('?') ? '&' : '?'}page=${p}`, 45000);
+      const y = await _espera(JS_PROC, 20000);
+      if (!y) { P.log(`procurações ${rot}: a página ${p} não abriu`); break; }
+      junta(y.r);
+    }
+  } else {
+    let assin = x.r.assin, pg = 1;
+    while (x.r.temProx && pg < 80) {
+      if (!(await _jsF(JS_PROC_PROX))) break;
+      await _sleep(1800);
+      const y = await _espera(JS_PROC, 15000);
+      if (!y || y.r.assin === assin) break;
+      pg++; _prog(`Lendo as procurações · ${rot} · página ${pg}…`);
+      junta(y.r); assin = y.r.assin; x = y;
+    }
+  }
+  if (out[0]) P.log(`procurações ${rot}: ${out.length} linha(s) · 1ª: ${out[0].cel}`);
+  else P.log(`procurações ${rot}: nenhuma linha`);
+  return out;
+}
+
+// procuração vale? status "Válida", sem revogação/renúncia e expiração indeterminada ou ainda no prazo
+function _avalia(p) {
+  const st = _N(p.status);
+  const dt = (s) => { const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? new Date(+m[3], +m[2] - 1, +m[1], 23, 59, 59) : null; };
+  if (/\d/.test(p.rev)) return { valida: false, motivo: `revogada em ${p.rev}` };
+  if (/\d/.test(p.ren)) return { valida: false, motivo: `renunciada em ${p.ren}` };
+  if (!/^VALIDA/.test(st)) return { valida: false, motivo: p.status ? `status ${p.status}` : 'sem status' };
+  const e = dt(p.exp);
+  if (e && e < new Date()) return { valida: false, motivo: `vencida em ${p.exp}` };
+  return { valida: true, motivo: '' };
+}
+
+// cruza a lista de clientes com as procurações. Empresa: CNPJ completo (cada filial com o seu), depois IE.
+// Pessoa física: IE, depois CPF. Outros documentos (CEI/CAEPF): só a IE.
+function _cruzar(clientes, procs) {
+  const idx = new Map();
+  const poe = (k, p) => { if (!k) return; if (!idx.has(k)) idx.set(k, []); idx.get(k).push(p); };
+  const usadas = new Set();
+  procs.forEach((p, i) => {
+    const a = _avalia(p); p._i = i; p.valida = a.valida; p.motivo = a.motivo;
+    const cnpj = _so(p.cnpj), cpf = _so(p.cpf), ie = _ie0(p.ie);
+    if (cnpj.length === 14) poe(`J${cnpj}`, p);
+    if (cpf.length === 11) poe(`F${cpf}`, p);
+    if (ie) poe(`I${ie}`, p);
+  });
+  const res = clientes.map((c) => {
+    const d = _so(c.d), ie = _ie0(c.ie);
+    const chaves = d.length === 14 ? [[`J${d}`, 'CNPJ'], [`I${ie}`, 'IE']] : d.length === 11 ? [[`I${ie}`, 'IE'], [`F${d}`, 'CPF']] : [[`I${ie}`, 'IE']];
+    let achou = null, por = '';
+    for (const [k, rot] of chaves) {
+      if (!ie && k === 'I') continue;
+      const l = idx.get(k) || [];
+      const v = l.find((p) => p.valida) || null;
+      if (v) { achou = v; por = rot; break; }
+      if (!achou && l.length) { achou = l[0]; por = rot; }
+    }
+    if (achou) usadas.add(achou._i);
+    if (achou && achou.valida) for (const [k] of chaves) (idx.get(k) || []).forEach((p) => usadas.add(p._i));
+    return achou ? { sit: achou.valida ? 'valida' : 'invalida', aba: achou.aba, status: achou.status, exp: achou.exp, motivo: achou.motivo, por }
+      : { sit: 'sem', motivo: 'nenhuma procuração encontrada' };
+  });
+  const sobra = procs.filter((p) => p.valida && !usadas.has(p._i));
+  return { res, sobra };
+}
+
+// ------------------------------------------------------------------ lista de clientes (planilha do Admin, guardada só na nuvem)
+async function importarClientes(caminho) {
+  _exige();
+  const { lerXlsx } = require('./xlsx_ler');
+  const L = lerXlsx(caminho);
+  const iCab = L.findIndex((l) => l.some((c) => /^nome/i.test(c.t.trim())) && l.some((c) => /cnpj|cpf/i.test(c.t)));
+  if (iCab < 0) throw new Error('Não achei o cabeçalho na planilha (precisa das colunas Nome, CNPJ e Inscrição estadual).');
+  const cab = L[iCab].map((c) => _N(c.t));
+  const col = (re) => cab.findIndex((h) => re.test(h));
+  const cN = col(/^NOME|RAZAO/), cD = col(/CNPJ|CPF/), cI = col(/INSCRICAO ESTADUAL|^IE$|^I\.E\.?$/), cR = col(/REGIME/);
+  if (cN < 0 || cD < 0 || cI < 0) throw new Error('A planilha precisa das colunas Nome, CNPJ e Inscrição estadual.');
+  const doc = (c) => { let d = _so(c && c.t); if (c && c.num) { if (d.length === 13) d = `0${d}`; else if (d.length === 10) d = `0${d}`; } return d; };
+  const lista = [];
+  for (const l of L.slice(iCab + 1)) {
+    const n = String((l[cN] || {}).t || '').trim();
+    const d = doc(l[cD]);
+    if (!n && !d) continue;
+    lista.push({ n, d, ie: _so((l[cI] || {}).t), r: cR >= 0 ? String((l[cR] || {}).t || '').trim() : '' });
+  }
+  if (!lista.length) throw new Error('A planilha não tem clientes.');
+  const { db, f } = _fs();
+  const ses = auth.sessao() || {};
+  const reg = { arquivo: path.basename(caminho), em: new Date().toISOString(), por: ses.nome || ses.email || '', total: lista.length, lista };
+  await f.setDoc(f.doc(db, COL, '_clientes'), reg, { merge: false });
+  return { ok: true, total: lista.length, arquivo: reg.arquivo };
+}
+async function _clientes() {
+  const { db, f } = _fs();
+  const s = await f.getDoc(f.doc(db, COL, '_clientes'));
+  return s.exists() ? s.data() : null;
+}
+
 // ------------------------------------------------------------------ entrada no portal
-async function _entrar() {
+async function _entrar(jaLogado) {
   P.canal(CANAL);
-  _prog('Entrando no portal da SEFIN com o certificado do contador…');
-  await P.loginSso();
-  await P.janela();
+  if (!jaLogado) {
+    _prog('Entrando no portal da SEFIN com o certificado do contador…');
+    await P.loginSso();
+    await P.janela();
+  }
   _prog('Abrindo a Alteração de contador…');
   await P.vai(URL_ALT, 45000);
   const ate = Date.now() + 100000;
@@ -186,42 +413,76 @@ function _situacao(form, cpf) {
   return cpf && c === cpf ? 'nosso' : 'outro';
 }
 
-// ------------------------------------------------------------------ levantamento (só leitura)
+// ------------------------------------------------------------------ levantamento (só leitura): procurações → contador
 async function ler() {
   _exige();
   const ct = contador();
   if (!ct.cpf) throw new Error('Escolha o certificado (e-CPF) do contador no módulo Fisconforme antes do levantamento.');
+  const cli = await _clientes();
+  if (!cli || !Array.isArray(cli.lista) || !cli.lista.length) throw new Error('Carregue a lista de clientes (planilha) antes do levantamento.');
   P.ocupar(); P.limpaLog();
   const inicio = Date.now(), lid = new Date().toISOString();
+  const { db, f } = _fs();
+  const ses = auth.sessao() || {};
   try {
-    const ies = await _entrar();
-    if (!ies.length) throw new Error('A lista de inscrições do contador veio vazia no portal.');
-    const { db, f } = _fs();
-    const cont = { sem: 0, nosso: 0, outro: 0, erro: 0 };
-    for (let i = 0; i < ies.length; i++) {
-      const m = ies[i].t.match(/^(\d{8,14})\s*-\s*(.+)$/);
-      const ie = m ? m[1] : _so(ies[i].t), nome = m ? m[2].trim() : ies[i].t;
-      _prog(`Lendo ${i + 1} de ${ies.length} · ${nome}`, { i: i + 1, n: ies.length });
-      let doc;
-      try {
-        let res;
-        try { res = await _abrirForm(ie); } catch (e1) { P.log(`${ie}: ${e1.message} · tentando de novo`); await P.vai(URL_ALT, 45000); res = await _abrirForm(ie); }
-        const sit = _situacao(res.r, ct.cpf);
-        cont[sit]++;
-        doc = { ie, nome, razao: res.r.razao || nome, cnpj: _so(res.r.cnpj), data: res.r.data, contador: _so(res.r.contador), situacao: sit,
-          bloqueado: !!res.r.bloqueado, lidoEm: lid, erro: '' };
-        P.log(`${ie} ${nome}: ${sit} (${res.r.data || 'sem data'} · ${res.r.contador ? 'contador informado' : 'sem contador'})`);
-      } catch (e) {
-        cont.erro++; P.log(`${ie} ${nome}: ${e.message || e}`);
-        doc = { ie, nome, situacao: 'erro', lidoEm: lid, erro: String(e.message || e).slice(0, 200) };
-      }
-      await f.setDoc(f.doc(db, COL, ie), doc, { merge: true });
-      try { D.notificar('contador:empresa', { i: i + 1, n: ies.length }); } catch (_) {}
-      await P.vai(URL_ALT, 45000);
+    // 1) procurações ativas no SSO (as duas abas)
+    P.canal(CANAL);
+    _prog('Entrando no SSO da SEFIN com o certificado do contador…');
+    await P.loginSso();
+    await P.janela();
+    const procs = [];
+    for (const [aba, rot, re] of ABAS_PROC) procs.push(...await _lerAba(aba, rot, re));
+    if (!procs.length) {
+      await _print('contador_procuracoes.png');
+      throw new Error('Não encontrei nenhuma procuração no SSO da SEFIN (Proc. Recebidas e Proc. Emitidas). Nada foi alterado. '
+        + 'O print da tela ficou em "contador_procuracoes.png", na pasta de dados do FiscoCont+.');
     }
-    const ses = auth.sessao() || {};
-    const meta = { ultimaLeitura: lid, por: ses.nome || ses.email || '', empresas: ies.length, ...cont, duracaoSeg: Math.round((Date.now() - inicio) / 1000),
-      ies: ies.map((x) => (x.t.match(/^(\d{8,14})/) || [])[1]).filter(Boolean) };
+    const { res, sobra } = _cruzar(cli.lista, procs);
+    const validas = procs.filter((p) => p.valida);
+    await f.setDoc(f.doc(db, COL, '_procuracoes'), {
+      lidoEm: lid, por: ses.nome || ses.email || '', total: procs.length, validas: validas.length,
+      recebidas: validas.filter((p) => p.aba === 'recebidas').length, emitidas: validas.filter((p) => p.aba === 'emitidas').length,
+      porCliente: res, sobra: sobra.map((p) => ({ nome: p.nome, cnpj: _so(p.cnpj), cpf: _so(p.cpf), ie: _so(p.ie), aba: p.aba, exp: p.exp })),
+    }, { merge: false });
+    P.log(`procurações: ${procs.length} lida(s), ${validas.length} válida(s) · clientes com procuração válida: ${res.filter((r) => r.sit === 'valida').length} de ${res.length}`);
+
+    // 2) contador: só quem tem procuração válida e IE
+    const alvo = [], vistos = new Set();
+    cli.lista.forEach((c, i) => { const k = _ie0(c.ie); if (res[i].sit === 'valida' && k && !vistos.has(k)) { vistos.add(k); alvo.push({ ie: _so(c.ie), nome: c.n }); } });
+    const cont = { sem: 0, nosso: 0, outro: 0, erro: 0, fora: 0 };
+    if (alvo.length) {
+      const ies = await _entrar(true);
+      for (let i = 0; i < alvo.length; i++) {
+        const { nome } = alvo[i];
+        const op = ies.find((x) => _mesmaIE((x.t.match(/^(\d{8,14})/) || [])[1], alvo[i].ie));
+        const ie = op ? (op.t.match(/^(\d{8,14})/) || [])[1] : alvo[i].ie;
+        _prog(`Contador · ${i + 1} de ${alvo.length} · ${nome}`, { i: i + 1, n: alvo.length });
+        let doc;
+        if (!op) {
+          cont.fora++;
+          doc = { ie, nome, situacao: 'fora', lidoEm: lid, erro: 'a inscrição não aparece na Alteração de contador do certificado' };
+          P.log(`${ie} ${nome}: não aparece na Alteração de contador`);
+        } else {
+          try {
+            let r2;
+            try { r2 = await _abrirForm(ie); } catch (e1) { P.log(`${ie}: ${e1.message} · tentando de novo`); await P.vai(URL_ALT, 45000); r2 = await _abrirForm(ie); }
+            const sit = _situacao(r2.r, ct.cpf);
+            cont[sit]++;
+            doc = { ie, nome, razao: r2.r.razao || nome, cnpj: _so(r2.r.cnpj), data: r2.r.data, contador: _so(r2.r.contador), situacao: sit,
+              bloqueado: !!r2.r.bloqueado, lidoEm: lid, erro: '' };
+            P.log(`${ie} ${nome}: ${sit} (${r2.r.data || 'sem data'} · ${r2.r.contador ? 'contador informado' : 'sem contador'})`);
+          } catch (e) {
+            cont.erro++; P.log(`${ie} ${nome}: ${e.message || e}`);
+            doc = { ie, nome, situacao: 'erro', lidoEm: lid, erro: String(e.message || e).slice(0, 200) };
+          }
+          await P.vai(URL_ALT, 45000);
+        }
+        await f.setDoc(f.doc(db, COL, ie), doc, { merge: true });
+        try { D.notificar('contador:empresa', { i: i + 1, n: alvo.length }); } catch (_) {}
+      }
+    }
+    const meta = { ultimaLeitura: lid, por: ses.nome || ses.email || '', empresas: alvo.length, ...cont, duracaoSeg: Math.round((Date.now() - inicio) / 1000),
+      ies: alvo.map((x) => _ie0(x.ie)) };
     await f.setDoc(f.doc(db, COL, '_meta'), meta, { merge: false });
     _prog('', { fim: true });
     return { ok: true, ...meta };
@@ -231,18 +492,40 @@ async function ler() {
   } finally { P.liberar(true); }
 }
 
+// uma linha por cliente da planilha: procuração + o que foi lido na Alteração de contador
 async function dados() {
   _exige();
   const { db, f } = _fs();
   const snap = await f.getDocs(f.collection(db, COL));
-  let meta = null; const lista = [];
-  snap.forEach((d) => { if (d.id === '_meta') meta = d.data(); else lista.push(d.data()); });
-  const atuais = meta && Array.isArray(meta.ies) ? new Set(meta.ies) : null;
+  let meta = null, cli = null, pr = null; const porIe = new Map();
+  snap.forEach((d) => {
+    if (d.id === '_meta') meta = d.data(); else if (d.id === '_clientes') cli = d.data(); else if (d.id === '_procuracoes') pr = d.data();
+    else if (!ESPECIAIS.has(d.id)) { const x = d.data(); porIe.set(_ie0(x.ie || d.id), x); }
+  });
+  const alvo = meta && Array.isArray(meta.ies) ? new Set(meta.ies) : new Set();
+  const lista = ((cli && cli.lista) || []).map((c, i) => {
+    const proc = pr && pr.porCliente && pr.porCliente.length === cli.lista.length ? pr.porCliente[i] : null;
+    const k = _ie0(c.ie);
+    const lido = k && alvo.has(k) ? porIe.get(k) || null : null;
+    let situacao;
+    if (!k) situacao = 'sem_ie';
+    else if (!proc) situacao = 'pendente';
+    else if (proc.sit !== 'valida') situacao = 'sem_proc';
+    else situacao = lido ? lido.situacao : 'pendente';
+    return { nome: c.n, doc: c.d, ie: c.ie, ieLida: lido ? lido.ie : '', regime: c.r, proc, situacao,
+      data: lido ? lido.data || '' : '', contador: lido ? lido.contador || '' : '', erro: lido ? lido.erro || '' : '', cadastro: lido ? lido.cadastro || null : null };
+  });
   const ct = contador();
-  return { meta, lista: lista.filter((x) => !atuais || atuais.has(x.ie)), contador: { nome: ct.nome, mascara: ct.mascara, ok: !!ct.cpf } };
+  return {
+    meta, lista,
+    clientes: cli ? { arquivo: cli.arquivo, em: cli.em, por: cli.por, total: cli.total } : null,
+    procuracoes: pr ? { lidoEm: pr.lidoEm, total: pr.total, validas: pr.validas, recebidas: pr.recebidas, emitidas: pr.emitidas, sobra: pr.sobra || [],
+      desatualizada: !!(cli && pr.porCliente && pr.porCliente.length !== cli.lista.length) || !!(cli && pr.lidoEm < cli.em) } : null,
+    contador: { nome: ct.nome, mascara: ct.mascara, ok: !!ct.cpf },
+  };
 }
 
-// ------------------------------------------------------------------ cadastrar o contador (só onde está vazio)
+// ------------------------------------------------------------------ cadastrar o contador (só onde está vazio e com procuração válida)
 async function cadastrar({ ies, dataInicio }) {
   _exige();
   const ct = contador();
@@ -251,8 +534,10 @@ async function cadastrar({ ies, dataInicio }) {
   if (!/^\d{2}\/\d{2}\/\d{4}$/.test(data)) throw new Error('Data de início inválida (use DD/MM/AAAA).');
   const lista = [...new Set((ies || []).map(_so).filter(Boolean))];
   if (!lista.length) throw new Error('Nenhuma empresa escolhida.');
-  P.ocupar(); P.limpaLog();
   const { db, f } = _fs();
+  const ms = await f.getDoc(f.doc(db, COL, '_meta'));
+  const permitidas = new Set(ms.exists() && Array.isArray(ms.data().ies) ? ms.data().ies : []);
+  P.ocupar(); P.limpaLog();
   const ses = auth.sessao() || {};
   const out = [];
   try {
@@ -261,6 +546,10 @@ async function cadastrar({ ies, dataInicio }) {
       const ie = lista[i];
       _prog(`Cadastrando ${i + 1} de ${lista.length} · IE ${ie}`, { i: i + 1, n: lista.length });
       const reg = { ie, ok: false, msg: '' };
+      if (!permitidas.has(_ie0(ie))) {
+        reg.msg = 'sem procuração válida no último levantamento — nada foi alterado';
+        out.push(reg); continue;
+      }
       try {
         const res = await _abrirForm(ie);
         if (_so(res.r.contador)) {
@@ -302,4 +591,5 @@ async function cadastrar({ ies, dataInicio }) {
   } finally { P.liberar(true); }
 }
 
-module.exports = { init, ler, dados, cadastrar, contador: () => { _exige(); const c = contador(); return { nome: c.nome, mascara: c.mascara, ok: !!c.cpf }; } };
+module.exports = { init, ler, dados, cadastrar, importarClientes, contador: () => { _exige(); const c = contador(); return { nome: c.nome, mascara: c.mascara, ok: !!c.cpf } },
+  _t: { JS_PROC, JS_PROC_TUDO, JS_PROC_PROX, jsClicaAba, _avalia, _cruzar } };

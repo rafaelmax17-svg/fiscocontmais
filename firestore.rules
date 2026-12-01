@@ -230,6 +230,11 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['nome', 'validade', 'tipo', 'em']);
     }
 
+    // Levantamento Contador EMPRESAS-SEFIN (só o Admin): lista de clientes, procurações e contador por IE.
+    match /contador_sefin/{doc} {
+      allow read, write: if admin();
+    }
+
     // qualquer outra coleção: fechada
     match /{document=**} {
       allow read, write: if false;

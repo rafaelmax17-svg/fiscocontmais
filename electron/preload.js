@@ -132,6 +132,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
     ler: () => ipcRenderer.invoke('contador:ler'),
     dados: () => ipcRenderer.invoke('contador:dados'),
     cadastrar: (o) => ipcRenderer.invoke('contador:cadastrar', o),
+    importar: () => ipcRenderer.invoke('contador:importar'),
     onProgresso: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on('contador:progresso', h); return () => ipcRenderer.removeListener('contador:progresso', h); },
   },
   dare: {

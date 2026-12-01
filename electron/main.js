@@ -646,6 +646,11 @@ contadorSefin.init({ userData: () => app.getPath('userData'), notificar: (c, d) 
 ipcMain.handle('contador:ler', () => _adm(() => contadorSefin.ler()));
 ipcMain.handle('contador:dados', () => _adm(() => contadorSefin.dados()));
 ipcMain.handle('contador:cadastrar', (_evt, o) => _adm(() => contadorSefin.cadastrar(o || {})));
+ipcMain.handle('contador:importar', () => _adm(async () => {
+  const r = await dialog.showOpenDialog(mainWindow, { title: 'Lista de clientes (planilha)', filters: [{ name: 'Planilha Excel', extensions: ['xlsx'] }], properties: ['openFile'] });
+  if (r.canceled || !r.filePaths || !r.filePaths[0]) return { cancelado: true };
+  return contadorSefin.importarClientes(r.filePaths[0]);
+}));
 // consulta automática da SEFIN (Fisconforme + Débitos): 4x por dia, no primeiro FiscoCont+ aberto com o e-CPF do contador
 const agendaSefin = require('./agenda_sefin');
 agendaSefin.init({ notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} } });
