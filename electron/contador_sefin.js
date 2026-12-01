@@ -125,16 +125,51 @@ const JS_FORM = `(() => { ${JS_BASE}
     data: fd ? limpa(fd.value) : '', contador: fc ? limpa(fc.value) : '', achouData: !!fd, achouCont: !!fc,
     bloqueado: !!(fc && (fc.readOnly || fc.disabled)), temSalvar: !!botao(/^salvar\\s+altera[cç](ões|oes)$/i) }; })()`;
 
-const jsSalvar = (data, cpf) => `(() => { ${JS_BASE}
-  window.__fcMsgs = [];
-  window.alert = (m) => { window.__fcMsgs.push(String(m)); };
-  window.confirm = (m) => { window.__fcMsgs.push(String(m)); return true; };
+// 1º passo do cadastro: confere o formulário, põe a data (só se vazia) e deixa o campo do contador vazio e com o foco.
+// O CPF é DIGITADO de verdade depois (webContents.insertText): o portal só reconhece o contador quando o campo recebe
+// digitação e perde o foco (a máscara e a busca do contador rodam nesses eventos). Só trocar o valor por script fazia o
+// portal responder "Falta de Contador: É necessário informar um contato para sua empresa".
+const jsPreparar = (data) => `(() => { ${JS_BASE}
   const fd = campo(${RE_DATA}), fc = campo(${RE_CONT});
   if (!fc) return { erro: 'o campo CNPJ/CPF do Contador não apareceu' };
   if (limpa(fc.value).replace(/\\D/g, '')) return { erro: 'a empresa já tem contador informado — nada foi alterado' };
   if (fc.readOnly || fc.disabled) return { erro: 'o portal não deixa editar o CNPJ/CPF do Contador desta empresa' };
-  if (fd && !limpa(fd.value) && ${JSON.stringify(data)}) setv(fd, ${JSON.stringify(data)});
-  setv(fc, ${JSON.stringify(cpf)});
+  if (!botao(/^salvar\\s+altera[cç](ões|oes)$/i)) return { erro: 'o botão Salvar Alterações não apareceu' };
+  document.querySelectorAll('[data-fc-campo]').forEach((e) => e.removeAttribute('data-fc-campo'));
+  if (fd) fd.setAttribute('data-fc-campo', 'data');
+  fc.setAttribute('data-fc-campo', 'cont');
+  const alvo = fd && !limpa(fd.value) && ${JSON.stringify(data)} ? fd : fc;
+  alvo.scrollIntoView({ block: 'center' }); alvo.focus(); if (alvo.select) alvo.select();
+  return { ok: true, foco: alvo === fd ? 'data' : 'cont' }; })()`;
+
+// foca um dos campos marcados (para a próxima digitação)
+const jsFoca = (qual) => `(() => { const e = document.querySelector('[data-fc-campo="${qual}"]'); if (!e) return null;
+  e.focus(); if (e.select) e.select(); return { ok: document.activeElement === e }; })()`;
+
+// tira o foco do campo como uma pessoa faria (dispara blur/focusout/change, inclusive para jQuery) e devolve o que ficou
+const jsSair = (qual) => `(() => { const e = document.querySelector('[data-fc-campo="${qual}"]'); if (!e) return null;
+  ['change'].forEach((t) => e.dispatchEvent(new Event(t, { bubbles: true })));
+  e.blur();
+  try { if (window.jQuery) window.jQuery(e).trigger('change').trigger('blur').trigger('focusout'); } catch (_) {}
+  return { v: String(e.value || '') }; })()`;
+
+// o que está escrito nas Informações Fiscais (para o passo a passo do log)
+const JS_FISCAIS = `(() => { ${JS_BASE}
+  const t = [...document.querySelectorAll('input:not([type=hidden]):not([type=button]):not([type=submit]), select, textarea')].filter(vis);
+  const labs = [...document.querySelectorAll('label, th, b, strong, span, td')].filter((l) => vis(l) && !l.querySelector('input, select, textarea') && limpa(l.innerText).length < 60);
+  const out = [];
+  for (const i of t) {
+    let r = '';
+    for (const l of labs) { if (l.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING) r = limpa(l.innerText); else break; }
+    const v = i.tagName === 'SELECT' ? limpa((i.options[i.selectedIndex] || {}).text) : limpa(i.value);
+    if (/contador|escritura|crc|contato|nome|e-?mail|telefone/i.test(r)) out.push(r + ' = ' + (v || '(vazio)') + (i.readOnly ? ' [só leitura]' : ''));
+  }
+  return { campos: out.slice(0, 15) }; })()`;
+
+const jsClicaSalvar = () => `(() => { ${JS_BASE}
+  window.__fcMsgs = [];
+  window.alert = (m) => { window.__fcMsgs.push(String(m)); };
+  window.confirm = (m) => { window.__fcMsgs.push(String(m)); return true; };
   const b = botao(/^salvar\\s+altera[cç](ões|oes)$/i); if (!b) return { erro: 'o botão Salvar Alterações não apareceu' };
   b.click(); return { ok: true }; })()`;
 
@@ -555,8 +590,33 @@ async function cadastrar({ ies, dataInicio }) {
         if (_so(res.r.contador)) {
           reg.msg = 'a empresa já tem contador informado — nada foi alterado';
         } else {
-          const s = await _noFrame(res.fr, jsSalvar(data, ct.cpf));
+          const s = await _noFrame(res.fr, jsPreparar(data));
           if (s && s.erro) throw new Error(s.erro);
+          const wc = P.win().webContents;
+          wc.focus();
+          // data de início (só quando está vazia): digitada como uma pessoa
+          if (s.foco === 'data') {
+            await _noFrame(res.fr, jsFoca('data'));
+            await wc.insertText(data);
+            await _sleep(300);
+            const d1 = await _noFrame(res.fr, jsSair('data'));
+            P.log(`${ie}: data de início digitada → ${(d1 && d1.v) || '(vazio)'}`);
+            await _sleep(800);
+          }
+          // CPF do contador: digitado e depois sai do campo (o portal busca o contador nesse momento)
+          await _noFrame(res.fr, jsFoca('cont'));
+          await wc.insertText(ct.cpf);
+          await _sleep(400);
+          const c1 = await _noFrame(res.fr, jsSair('cont'));
+          if (!c1 || _so(c1.v) !== ct.cpf) {
+            await _print(`contador_${ie}.png`);
+            throw new Error(`o CPF do contador não ficou no campo (ficou "${(c1 && c1.v) || ''}") — nada foi salvo`);
+          }
+          await _sleep(3500);   // espera a busca do contador no portal
+          const fi = await _noFrame(res.fr, JS_FISCAIS).catch(() => null);
+          P.log(`${ie}: antes de salvar · ${((fi && fi.campos) || []).join(' | ') || 'sem campos lidos'}`);
+          const sv = await _noFrame(res.fr, jsClicaSalvar());
+          if (sv && sv.erro) throw new Error(sv.erro);
           await _sleep(3000);
           const pos = await _jsF(JS_POS);
           const msgs = (pos && pos.r.msgs) || [];
@@ -592,4 +652,4 @@ async function cadastrar({ ies, dataInicio }) {
 }
 
 module.exports = { init, ler, dados, cadastrar, importarClientes, contador: () => { _exige(); const c = contador(); return { nome: c.nome, mascara: c.mascara, ok: !!c.cpf } },
-  _t: { JS_PROC, JS_PROC_TUDO, JS_PROC_PROX, jsClicaAba, _avalia, _cruzar } };
+  _t: { JS_PROC, JS_PROC_TUDO, JS_PROC_PROX, jsClicaAba, _avalia, _cruzar, jsPreparar, jsFoca, jsSair, JS_FISCAIS, jsClicaSalvar, JS_POS, JS_FORM } };
