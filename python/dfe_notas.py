@@ -115,7 +115,7 @@ def _salvar_nfe(proc, base, empresa, cnpj):
     if _cnpj_de(dest) != cnpj:
         return None, 'outra'          # empresa só transportadora/autorizada: não é entrada dela
     dh = mf._txt(proc, 'dhEmi') or mf._txt(proc, 'dEmi')
-    cam = nc._grava(os.path.join(_pasta(base, dh, empresa, 'NF-e Entradas'), f'{ch}-procNFe.xml'),
+    cam = nc.grava_nota(os.path.join(_pasta(base, dh, empresa, 'NF-e Entradas'), f'{ch}-procNFe.xml'),
                     '<?xml version="1.0" encoding="UTF-8"?>' + proc)
     return {'chave': ch, 'emitente': mf._txt(emit, 'xNome'), 'valor': _num(mf._txt(proc, 'vNF')), 'dh': dh, 'xml': cam}, 'ok'
 
@@ -127,7 +127,7 @@ def _salvar_cte(proc, base, empresa, cnpj):
     if _cnpj_de(emit) == cnpj:
         return None, 'propria'
     dh = mf._txt(proc, 'dhEmi')
-    cam = nc._grava(os.path.join(_pasta(base, dh, empresa, 'CT-e Entradas'), f'{ch}-procCTe.xml'),
+    cam = nc.grava_nota(os.path.join(_pasta(base, dh, empresa, 'CT-e Entradas'), f'{ch}-procCTe.xml'),
                     '<?xml version="1.0" encoding="UTF-8"?>' + proc)
     return {'chave': ch, 'emitente': mf._txt(emit, 'xNome'), 'valor': _num(mf._txt(proc, 'vTPrest')), 'dh': dh, 'xml': cam}, 'ok'
 
@@ -200,7 +200,7 @@ def baixar_entradas(sess, pfx, senha, cnpj, empresa, uf, base, estado, tipos, co
                         ch = mf._txt(doc, 'chNFe')
                         resumos.pop(ch, None)
                         try:
-                            nc._grava(os.path.join(_pasta(base, mf._txt(doc, 'dhEvento') or mf._txt(doc, 'dhRecbto'), empresa, 'NF-e Entradas'),
+                            nc.grava_nota(os.path.join(_pasta(base, mf._txt(doc, 'dhEvento') or mf._txt(doc, 'dhRecbto'), empresa, 'NF-e Entradas'),
                                                    f'{ch}-evento-110111.xml'), '<?xml version="1.0" encoding="UTF-8"?>' + doc)
                         except OSError:
                             pass
@@ -373,13 +373,13 @@ def extrair_saidas(zip_path, base, empresa, cnpj, tipo, competencia=''):
             dh = mf._txt(corpo, 'dhEmi') or mf._txt(corpo, 'dEmi')
             if cnpj and _cnpj_de(emit) != cnpj:
                 if tipo == 'nfe' and ch and _cnpj_de(dest) == cnpj:          # nota recebida pela empresa: entrada
-                    cam = nc._grava(os.path.join(_pasta(base, dh, empresa, 'NF-e Entradas'), f'{ch}-procNFe.xml'),
+                    cam = nc.grava_nota(os.path.join(_pasta(base, dh, empresa, 'NF-e Entradas'), f'{ch}-procNFe.xml'),
                                     '<?xml version="1.0" encoding="UTF-8"?>' + corpo)
                     ent[ch] = {'chave': ch, 'dh': dh, 'valor': _num(mf._txt(corpo, 'vNF')), 'xml': cam}
                 else:
                     outras_emp += 1
                 continue
-            cam = nc._grava(os.path.join(_pasta(base, dh, empresa, sub), f'{ch or os.path.splitext(os.path.basename(nome))[0]}-nfe.xml'),
+            cam = nc.grava_nota(os.path.join(_pasta(base, dh, empresa, sub), f'{ch or os.path.splitext(os.path.basename(nome))[0]}-nfe.xml'),
                             '<?xml version="1.0" encoding="UTF-8"?>' + corpo)
             notas[ch or cam] = {'chave': ch, 'dh': dh, 'valor': _num(mf._txt(corpo, 'vNF')), 'mod': mf._txt(corpo, 'mod'), 'xml': cam}
         elif re.search(r'<(?:\w+:)?(procEventoNFe|evento)\b', corpo):
@@ -393,7 +393,7 @@ def extrair_saidas(zip_path, base, empresa, cnpj, tipo, competencia=''):
         n = notas.get(ch) or ent.get(ch)
         if n:
             tp = mf._txt(corpo, 'tpEvento') or 'evento'
-            nc._grava(os.path.join(os.path.dirname(n['xml']), f'{ch}-evento-{tp}.xml'), '<?xml version="1.0" encoding="UTF-8"?>' + corpo)
+            nc.grava_nota(os.path.join(os.path.dirname(n['xml']), f'{ch}-evento-{tp}.xml'), '<?xml version="1.0" encoding="UTF-8"?>' + corpo)
     lista = list(notas.values())
     ativos = [n for n in lista if n['chave'] not in canc]
     no_mes = [n for n in ativos if not competencia or (n['dh'] or '')[:7] == competencia]

@@ -133,6 +133,32 @@ def ciencia(sess, ch, cnpj, chave_priv, cert_b64):
 
 
 # ------------------------------------------------------------------ arquivos
+_RX_PROT = None
+
+
+def grava_nota(caminho, texto):
+    """XML de nota (NF-e/NFC-e/CT-e) com o nome da chave: a MESMA nota nunca vira dois arquivos (achado de 01/12/2026:
+    a nota vinda do Ambiente Nacional e a vinda do DFe-Download da SEFIN têm o mesmo conteúdo com formatação diferente,
+    e o _grava criava "<chave>-procNFe (data).xml" — o relatório e os zips mostravam a nota duas vezes).
+    Já existe: fica a versão com protocolo de autorização; empate, fica a que já estava."""
+    import re
+    if os.path.exists(caminho):
+        try:
+            with open(caminho, encoding='utf-8', errors='replace') as fh:
+                velho = fh.read()
+        except OSError:
+            velho = ''
+        prot = re.compile(r'<(?:\w+:)?prot(?:NFe|CTe)\b')
+        if velho and (prot.search(velho) or not prot.search(texto)):
+            return caminho
+    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    tmp = caminho + '.parcial'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        fh.write(texto)
+    os.replace(tmp, caminho)
+    return caminho
+
+
 def _grava(caminho, texto):
     os.makedirs(os.path.dirname(caminho), exist_ok=True)
     if os.path.exists(caminho):
@@ -350,7 +376,7 @@ def consultar(chaves, cert_pem, key_pem, pfx, senha, cnpj, empresa, cuf='11', pa
                         item['dh_emissao'] = item.get('dh_emissao') or mf._txt(proc, 'dhEmi') or mf._txt(proc, 'dEmi')
                         p_xml, p_pdf = _pastas(pasta_base, empresa, item.get('dh_emissao'), item['aamm'])
                         texto = '<?xml version="1.0" encoding="UTF-8"?>' + proc
-                        item['xml'] = _grava(os.path.join(p_xml, f'{ch}-procNFe.xml'), texto)
+                        item['xml'] = grava_nota(os.path.join(p_xml, f'{ch}-procNFe.xml'), texto)
                         if gerar_pdf:
                             try:
                                 item['pdf'] = _pdf(texto, os.path.join(p_pdf, f'{ch}-DANFE.pdf'), item.get('situacao') == 'cancelada')

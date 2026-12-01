@@ -146,9 +146,32 @@ def coletar(pasta_emp, pdf=True, progresso=None):
                             json.dump({'tipo': nome, 'feitos': k, 'total': len(arquivos)}, fh)
                     except OSError:
                         pass
+                d['_arq'] = f
                 docs.append(d)
-        grupos.append({'id': gid, 'nome': nome, 'tipo': tipo, 'docs': docs})
+        grupos.append({'id': gid, 'nome': nome, 'tipo': tipo, 'docs': _uma_por_chave(docs)})
     return grupos, pdfs, pdf_erros, total_xml
+
+
+_RX_COPIA = re.compile(r' \(\d{8}-\d{6}\)\.xml$', re.I)
+
+
+def _uma_por_chave(docs):
+    """A mesma nota em dois arquivos (cópia "<chave>-procNFe (data).xml" criada antes da 2.5.12, ou a mesma chave
+    baixada por dois caminhos) aparece UMA vez: fica a com protocolo, depois a do nome sem a data."""
+    melhor = {}
+    for d in docs:
+        k = d['ch']
+        nota = (d['prot'], not _RX_COPIA.search(d['_arq']), d['canc'])
+        if k not in melhor or nota > melhor[k][0]:
+            if k in melhor:
+                d['canc'] = d['canc'] or melhor[k][1]['canc']
+            melhor[k] = (nota, d)
+        else:
+            melhor[k][1]['canc'] = melhor[k][1]['canc'] or d['canc']
+    out = [v[1] for v in melhor.values()]
+    for d in out:
+        d.pop('_arq', None)
+    return out
 
 
 def _compacto(grupos):

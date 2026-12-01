@@ -12,8 +12,12 @@ ficar pela metade no drive.
 """
 import json
 import os
+import re
 import shutil
 import zipfile
+
+# "<chave>-procNFe (20261128-101500).xml": cópia da mesma nota criada antes da 2.5.12 — fica só a versão sem a data
+_RX_COPIA = re.compile(r'(^|/)\d{44}-[^/]* \(\d{8}-\d{6}\)\.xml$', re.I)
 
 
 def _arquivos(origem):
@@ -28,7 +32,7 @@ def _arquivos(origem):
 
 
 def publicar(origem, destino_zip):
-    novos = _arquivos(origem)
+    novos = {r: c for r, c in _arquivos(origem).items() if not _RX_COPIA.search(r)}
     if not novos:
         return {'zip': destino_zip, 'qtd': 0, 'novos': 0, 'pulado': True}
     antigos = {}
@@ -43,6 +47,7 @@ def publicar(origem, destino_zip):
     for rel in novos:
         if rel.endswith('.CANCELADA.xml'):
             tirar.add(rel[:-len('.CANCELADA.xml')] + '.xml')
+    tirar |= {rel for rel in antigos if _RX_COPIA.search(rel)}
     entra = {rel: c for rel, c in novos.items() if rel not in antigos or antigos[rel] != os.path.getsize(c)}
     if not entra and not (tirar & set(antigos)):
         return {'zip': destino_zip, 'qtd': len(antigos), 'novos': 0}
@@ -74,6 +79,8 @@ def hidratar(zip_path, destino):
                 continue
             alvo = os.path.join(destino, *info.filename.split('/'))
             if os.path.exists(alvo) and os.path.getsize(alvo) == info.file_size:
+                continue
+            if _RX_COPIA.search(info.filename):     # cópia antiga da mesma nota: não volta para este computador
                 continue
             os.makedirs(os.path.dirname(alvo), exist_ok=True)
             with open(alvo, 'wb') as fh:
