@@ -201,7 +201,17 @@ ITALICOS = ['split payment', 'caput', 'in natura', 'de minimis', 'cashback', 'ma
             'drawback', 'trust', 'hedge', 'swap', 'factoring', 'offshore', 'payback', 'fintech', 'gift card', 'voucher', 'free shop', 'duty free']
 
 
+COLADOS = [  # palavras em itálico que o PDF do Planalto entrega sem espaço
+    (r'innatura', ' in natura '), (r'percapita', ' per capita '), (r'familyoffice', 'family office'),
+    (r'splitpayment', ' split payment '), (r'advalorem', ' ad valorem '), (r'fantasysport', ' fantasy sport '),
+    (r'decujus', ' de cujus '), (r'\(adrem\)', '(ad rem)'),
+]
+
+
 def desgruda(t):
+    for a, b in COLADOS:
+        t = re.sub(a, b, t)
+    t = re.sub(r' +([,.;:)])', r'\1', t).replace('( ', '(')
     for w in ITALICOS:
         t = re.sub(r'(?i)\b(' + re.escape(w) + r')(?=[a-zà-úç])', r'\1 ', t)
         t = re.sub(r'(?i)(?<=[a-zà-úç])(' + re.escape(w) + r')\b', r' \1', t)
@@ -215,9 +225,12 @@ def lc214():
         for r in a.get('refs', []):
             citado[r].add(a['n'])
     expl = {}
-    fe = FONTES / 'lc214_explicacoes.json'
-    if fe.exists():
-        expl = json.loads(fe.read_text(encoding='utf8'))
+    import importlib.util
+    for arq in sorted((FONTES / 'lc214_x').glob('b*.py')):   # explicações por lote: X = {'Art. N': {...}}
+        spec = importlib.util.spec_from_file_location(arq.stem, arq)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        expl.update(mod.X)
     out = []
     for a in arts:
         ctx = [v for k, v in a['ctx'].items() if v]

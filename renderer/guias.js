@@ -150,7 +150,7 @@ ${it.p.map(([t, r, x, up]) => `<div class="d ${cls[t] || ''}"><b class="r">${esc
 <div class="gx-bd"><div class="gx-ctx gx-w">${it.ctx.map(esc).join(' › ')}</div>
 ${x && x.s ? `<div class="gx-b gx-sp gx-w gx-an"><h4>💬 EM PALAVRAS SIMPLES</h4>${ligaArt(x.s)}</div>` : ''}
 ${x && x.r ? `<div class="gx-b gx-ok gx-an"><h4>📌 REGRA PRINCIPAL</h4>${ligaArt(x.r)}</div>` : ''}
-${x && x.q ? `<div class="gx-b gx-ex gx-an" style="background:#eef2ff"><h4 style="color:#3730a3">👥 QUEM A REGRA ENVOLVE</h4><ul>${x.q.map((q) => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}
+${x && x.q && x.q.length ? `<div class="gx-b gx-ex gx-an" style="background:#eef2ff"><h4 style="color:#3730a3">👥 QUEM A REGRA ENVOLVE</h4><ul>${x.q.map((q) => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}
 ${x && x.pp && x.pp.length ? `<div class="gx-b gx-w gx-an"><h4 style="color:#1f2a5a">🧩 PARÁGRAFO POR PARÁGRAFO</h4><ul>${x.pp.map(([r, t]) => `<li><b>${esc(r)}</b> — ${ligaArt(t)}</li>`).join('')}</ul></div>` : ''}
 ${x && x.e ? `<div class="gx-b gx-ex gx-w gx-an"><h4>📦 EXEMPLO</h4>${ligaArt(x.e)}</div>` : ''}
 <div class="gx-b gx-of gx-w gx-an"><h4>📜 TEXTO DA LEI (vigente)</h4>${textoLei(it)}</div>
