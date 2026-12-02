@@ -643,6 +643,30 @@ const _dare = async (fn) => {
 // Levantamento Contador EMPRESAS-SEFIN (Admin e quem o Admin liberar: módulo fiscal-contador) — electron/contador_sefin.js
 const contadorSefin = require('./contador_sefin');
 contadorSefin.init({ pode: () => _podeModulo('fiscal-contador'), userData: () => app.getPath('userData'), notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} } });
+// Corretor de XMLs (Notas e documentos · módulo fiscal-xmlcorr, só com liberação): completa o endereço do cliente que veio
+// sem endereço (NFS-e nacional e NF-e) com município/UF/CEP do emitente — grava CÓPIA, nunca altera o original. electron/xml_corretor.js
+const xmlCorretor = require('./xml_corretor');
+const _xcMod = _mod('fiscal-xmlcorr');
+ipcMain.handle('xmlcorr:escolher', (_evt, modo) => _xcMod(async () => {
+  const arq = modo === 'arquivos';
+  const r = await dialog.showOpenDialog(mainWindow, arq
+    ? { title: 'XMLs para corrigir', filters: [{ name: 'XML', extensions: ['xml'] }], properties: ['openFile', 'multiSelections'] }
+    : { title: 'Pasta com os XMLs (as subpastas também são lidas)', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths.length) return { cancelado: true };
+  return arq ? { arquivos: r.filePaths } : { pasta: r.filePaths[0] };
+}));
+ipcMain.handle('xmlcorr:corrigir', (_evt, origem) => _xcMod(async () => {
+  const o = origem || {};
+  if (!o.pasta && !(Array.isArray(o.arquivos) && o.arquivos.length)) return { error: 'Escolha a pasta ou os arquivos XML.' };
+  return xmlCorretor.corrigir(o.pasta ? { pasta: String(o.pasta) } : { arquivos: o.arquivos.map(String) },
+    (pr) => { try { mainWindow && mainWindow.webContents.send('xmlcorr:progresso', pr); } catch (_) {} });
+}));
+ipcMain.handle('xmlcorr:abrir', (_evt, caminho) => _xcMod(async () => {
+  const c = String(caminho || '');
+  if (!c.includes(xmlCorretor.PASTA_SAIDA) || !fs.existsSync(c)) return { error: 'Pasta não encontrada.' };
+  const e = await shell.openPath(c);
+  return e ? { error: e } : {};
+}));
 // Guias de Consulta (LC 214/2025, CFOP e Rejeições): PDF e HTML gerados na tela — só para quem o Admin liberar
 const _gxMod = _mod('fiscal-guias');
 async function _gxSalvar(nome, filtro) {

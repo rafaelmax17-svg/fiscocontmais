@@ -570,6 +570,7 @@ function switchView(name) {
   if (name === 'fiscal-dare') { $('#view-fiscal-dare').hidden = false; $('#empty').hidden = true; if (window._dareEntrar) window._dareEntrar(); return; }
   if (name === 'admin-planilhas') { $('#view-admin-planilhas').hidden = false; $('#empty').hidden = true; if (window._planEntrar) window._planEntrar(); return; }
   if (name === 'fiscal-contador') { $('#view-fiscal-contador').hidden = false; $('#empty').hidden = true; if (window._ctEntrar) window._ctEntrar(); return; }
+  if (name === 'fiscal-xmlcorr') { $('#view-fiscal-xmlcorr').hidden = false; $('#empty').hidden = true; if (window._xcEntrar) window._xcEntrar(); return; }
   if (name === 'fiscal-guias') { $('#view-fiscal-guias').hidden = false; $('#empty').hidden = true; if (window._guiasEntrar) window._guiasEntrar(); return; }
   if (name === 'fiscal-itens') { $('#view-fiscal-itens').hidden = false; $('#empty').hidden = true; if (window._itensEntrar) window._itensEntrar(); return; }
   if (name === 'fiscal-ncm') { $('#view-fiscal-ncm').hidden = false; $('#empty').hidden = true; if (window._ncmEntrar) window._ncmEntrar(); return; }

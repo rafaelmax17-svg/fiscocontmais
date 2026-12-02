@@ -128,6 +128,12 @@ contextBridge.exposeInMainWorld('fiscocont', {
     pickSpedAnt: () => ipcRenderer.invoke('pop:pickSpedAnt'),
     onProgresso: (cb) => { ipcRenderer.removeAllListeners('pop:progresso'); ipcRenderer.on('pop:progresso', (_e, d) => cb(d)); },
   },
+  xmlcorr: {
+    escolher: (modo) => ipcRenderer.invoke('xmlcorr:escolher', modo),
+    corrigir: (o) => ipcRenderer.invoke('xmlcorr:corrigir', o),
+    abrir: (c) => ipcRenderer.invoke('xmlcorr:abrir', c),
+    onProgresso: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on('xmlcorr:progresso', h); return () => ipcRenderer.removeListener('xmlcorr:progresso', h); },
+  },
   guias: {
     pdf: (o) => ipcRenderer.invoke('guias:pdf', o),
     html: (o) => ipcRenderer.invoke('guias:html', o),

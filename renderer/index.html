@@ -278,6 +278,11 @@
         <span>Baixas DF-e</span>
         <em class="nav-new" id="downloadsNewBadge" hidden>NOVO</em>
       </button>
+      <button class="nav-item" data-group="fiscal" data-liberar="1" data-view="fiscal-xmlcorr" title="Corretor de XMLs · completa o endereço do cliente para importar no Domínio">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M6 3h8l5 5v13H6zM14 3v5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 13l-2 2 2 2M15 13l2 2-2 2M12.6 12l-1.2 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Corretor de XMLs</span>
+        <em class="nav-new">NOVO</em>
+      </button>
       <button class="nav-item" data-group="admin-only" data-view="fiscal-nfechave" title="Consulta NF-e por chave · só Admin (em teste)">
         <svg viewBox="0 0 24 24" class="ic"><path d="M6 3h8l5 5v6M14 3v5h5M5 3.5V21h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16.5" cy="17.5" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M18.7 19.7L21 22" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <span>Consulta NF-e por chave</span>
@@ -1275,6 +1280,7 @@
       <div class="view" id="view-fiscal-ncm" hidden><div id="ncmRaiz"></div></div>
       <div class="view" id="view-fiscal-itens" hidden><div id="itensRaiz"></div></div>
       <div class="view" id="view-fiscal-guias" hidden><div id="gxRaiz"></div></div>
+      <div class="view" id="view-fiscal-xmlcorr" hidden><div id="xcRaiz"></div></div>
       <div class="view" id="view-fiscal-contador" hidden><div id="ctRaiz"></div></div>
       <div class="view" id="view-admin-planilhas" hidden><div id="plRaiz" class="pl"></div></div>
       <div class="view" id="view-fiscal-dare" hidden><div id="drRaiz" class="fc dr"></div></div>
@@ -1751,6 +1757,7 @@
   <script src="giam.js"></script>
   <script src="dfe-notas.js"></script>
   <script src="mit.js"></script>
+  <script src="xml_corretor.js"></script>
   <script src="menu-grupos.js"></script>
 </body>
 </html>
