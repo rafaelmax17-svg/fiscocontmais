@@ -62,7 +62,7 @@ const _ehRejeicaoSemMotivo = (r) => r.status === 'erro' && /REJEICAO/.test(r.mot
 // achado real (Rafael, 02/12/2026): num lote de 38 empresas, 6 falharam por queda de conexão do ADN ("RemoteDisconnected",
 // "bad record mac") — falha passageira. No fim do lote, essas (e as que pararam no meio) são tentadas de novo; a que parou no
 // meio continua do NSU onde parou.
-const _ehQuedaDeConexao = (r) => (r.status === 'erro' && /conex|TLS|RemoteDisconnected|Connection aborted|record mac|Max retries|timed out/i.test(r.motivo || ''))
+const _ehQuedaDeConexao = (r) => (r.status === 'erro' && !/recusou a conexão segura|VENCIDO|E2245/.test(r.motivo || '') && /conex|TLS|RemoteDisconnected|Connection aborted|record mac|Max retries|timed out/i.test(r.motivo || ''))
   || /continua de onde parou/.test(r.aviso || '');
 
 async function executarLote(opcoes) {

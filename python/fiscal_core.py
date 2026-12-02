@@ -4664,6 +4664,25 @@ def testar_senhas_certificados(itens):
     return resultados
 
 
+def _resumo_cert_pem(cert_pem_path):
+    """Titular, autoridade emissora e validade do certificado (só o 1º do PEM) — para explicar recusas do ADN."""
+    try:
+        from cryptography import x509
+        from cryptography.x509.oid import NameOID
+        from datetime import datetime as _dt, timezone as _tz
+        with open(cert_pem_path, 'rb') as f:
+            c = x509.load_pem_x509_certificate(f.read())
+        cn = lambda n: (n.get_attributes_for_oid(NameOID.COMMON_NAME) or [None])[0]
+        tit = cn(c.subject); emi = cn(c.issuer)
+        fim = getattr(c, 'not_valid_after_utc', None) or c.not_valid_after.replace(tzinfo=_tz.utc)
+        venc = fim < _dt.now(_tz.utc)
+        txt = (f"titular {tit.value if tit else '?'}, emitido por {emi.value if emi else '?'}, "
+               f"válido até {fim.strftime('%d/%m/%Y')}" + (' (VENCIDO)' if venc else ''))
+        return {'texto': txt, 'vencido': venc}
+    except Exception:
+        return {}
+
+
 def _extrair_cert_chave_temp(caminho_pfx, senha):
     """Extrai certificado + chave privada do .pfx pra arquivos PEM temporários."""
     from cryptography.hazmat.primitives.serialization import pkcs12, Encoding, PrivateFormat, NoEncryption
@@ -5224,6 +5243,7 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
 
     def _get_com_retry(url, cert_tupla, tentativas=6, accept='application/json'):
         ultimo_erro = None
+        ssl_falhas = [0]
         for tentativa in range(1, tentativas + 1):
             try:
                 r = requests.get(
@@ -5239,7 +5259,15 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
                     _time.sleep(max(espera, _ESPERAS[tentativa - 1]))
                     continue
                 return r
-            except requests.exceptions.RequestException as e:      # inclui SSLError: "bad record mac" é falha passageira
+            except requests.exceptions.SSLError as e:
+                # "bad record mac" logo no aperto de mão costuma ser o ADN recusando o certificado de cliente
+                # (ele derruba a conexão assim) — insistir 1min30 não resolve: 3 tentativas curtas
+                ultimo_erro = e
+                ssl_falhas[0] += 1
+                if ssl_falhas[0] >= 3:
+                    break
+                _time.sleep(_ESPERAS[min(tentativa, ssl_falhas[0]) - 1])
+            except requests.exceptions.RequestException as e:
                 ultimo_erro = e
                 if tentativa < tentativas:
                     _time.sleep(_ESPERAS[tentativa - 1])
@@ -5254,6 +5282,19 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
         return os.path.join(pasta_base, _mes_pasta(mes), nome_empresa, 'NFS-e')
 
     cert_path_pem, key_path_pem, tmp_dir = _extrair_cert_chave_temp(cert_path, senha)
+    cert_info = _resumo_cert_pem(cert_path_pem)
+    if cert_info.get('vencido'):
+        for _p in (cert_path_pem, key_path_pem):      # não deixa a chave privada em arquivo temporário
+            try:
+                os.remove(_p)
+            except OSError:
+                pass
+        try:
+            os.rmdir(tmp_dir)
+        except OSError:
+            pass
+        return {'erro': f"O certificado usado está VENCIDO ({cert_info['texto']}). Cadastre o certificado novo da empresa. Nada foi baixado.",
+                'salvos': 0, 'paginas_lidas': 0}
     base_url = 'https://adn.producaorestrita.nfse.gov.br' if homologacao else 'https://adn.nfse.gov.br'
     salvos, ignorados_fora_periodo, paginas = 0, 0, 0
     canceladas_qtd = 0
@@ -5324,11 +5365,21 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
                              'mesmo tentando de novo por cerca de 1 minuto e meio. As notas lidas até aqui foram salvas. '
                              'Clique em baixar de novo (mesmo período): o sistema continua de onde parou.')
                     break
-                if _re.search(r'BAD_RECORD_MAC|DECRYPTION_FAILED|UNEXPECTED_EOF|EOF occurred|connection reset', str(e), _re.I):
-                    erro = ('A conexão segura com o Ambiente Nacional da NFS-e (Receita) caiu durante a consulta, mesmo tentando '
-                            '6 vezes por cerca de 1 minuto e meio. É falha passageira da conexão (do ADN ou da internet), não do '
-                            'certificado — tente de novo em alguns minutos. Nada foi baixado desta vez. '
+                if _re.search(r'BAD_RECORD_MAC|DECRYPTION_FAILED', str(e), _re.I):
+                    # achado real (Rafael, 02/12/2026): sempre na 1ª consulta e sempre nas mesmas empresas. O ADN derruba
+                    # a conexão com esse erro quando NÃO aceita o certificado de cliente apresentado no aperto de mão.
+                    erro = ('A Receita (Ambiente Nacional da NFS-e) recusou a conexão segura logo no início, nas 3 tentativas. '
+                            'Quando isso acontece sempre com a mesma empresa, o mais provável é o ADN não ter aceitado o certificado '
+                            f"usado: {cert_info.get('texto') or 'dados do certificado indisponíveis'}. Confira se o certificado é o A1 "
+                            'atual da empresa (ou do escritório, com procuração), se não foi revogado/substituído, e cadastre de novo o '
+                            '.pfx mais recente. Se o mesmo certificado entra no Emissor Nacional da NFS-e e mesmo assim dá este erro, '
+                            'tente de novo mais tarde. Nada foi baixado. '
                             f'Detalhe técnico: {e}')
+                    break
+                if _re.search(r'UNEXPECTED_EOF|EOF occurred|connection reset', str(e), _re.I):
+                    erro = ('A conexão segura com o Ambiente Nacional da NFS-e (Receita) caiu durante a consulta, mesmo tentando '
+                            'de novo. Costuma ser falha passageira da conexão (do ADN ou da internet) — tente de novo em alguns '
+                            f'minutos. Nada foi baixado desta vez. Detalhe técnico: {e}')
                     break
                 erro = ('Falha de conexão segura (TLS) com a Receita, mesmo tentando de novo várias vezes. '
                         'Costuma ser antivírus com "inspeção de HTTPS" ativada, VPN, ou instabilidade na rede — '
