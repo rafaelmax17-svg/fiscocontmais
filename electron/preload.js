@@ -128,6 +128,10 @@ contextBridge.exposeInMainWorld('fiscocont', {
     pickSpedAnt: () => ipcRenderer.invoke('pop:pickSpedAnt'),
     onProgresso: (cb) => { ipcRenderer.removeAllListeners('pop:progresso'); ipcRenderer.on('pop:progresso', (_e, d) => cb(d)); },
   },
+  guias: {
+    pdf: (o) => ipcRenderer.invoke('guias:pdf', o),
+    html: (o) => ipcRenderer.invoke('guias:html', o),
+  },
   contador: {
     ler: () => ipcRenderer.invoke('contador:ler'),
     dados: () => ipcRenderer.invoke('contador:dados'),

@@ -643,6 +643,33 @@ const _dare = async (fn) => {
 // Levantamento Contador EMPRESAS-SEFIN (Admin e quem o Admin liberar: módulo fiscal-contador) — electron/contador_sefin.js
 const contadorSefin = require('./contador_sefin');
 contadorSefin.init({ pode: () => _podeModulo('fiscal-contador'), userData: () => app.getPath('userData'), notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} } });
+// Guias de Consulta (LC 214/2025, CFOP e Rejeições): PDF e HTML gerados na tela — só para quem o Admin liberar
+const _gxMod = _mod('fiscal-guias');
+async function _gxSalvar(nome, filtro) {
+  const r = await dialog.showSaveDialog(mainWindow, { title: 'Salvar', defaultPath: path.join(app.getPath('documents'), nome), filters: [filtro] });
+  return r.canceled || !r.filePath ? null : r.filePath;
+}
+ipcMain.handle('guias:html', (_evt, { html, nome } = {}) => _gxMod(async () => {
+  const dest = await _gxSalvar(String(nome || 'guia.html'), { name: 'Página HTML', extensions: ['html'] });
+  if (!dest) return { cancelado: true };
+  fs.writeFileSync(dest, String(html || ''), 'utf8');
+  shell.showItemInFolder(dest);
+  return { caminho: dest };
+}));
+ipcMain.handle('guias:pdf', (_evt, { html, nome } = {}) => _gxMod(async () => {
+  const dest = await _gxSalvar(String(nome || 'guia.pdf'), { name: 'PDF', extensions: ['pdf'] });
+  if (!dest) return { cancelado: true };
+  const tmp = path.join(app.getPath('temp'), `fiscocont_guia_${Date.now()}.html`);
+  fs.writeFileSync(tmp, String(html || ''), 'utf8');
+  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
+  try {
+    await w.loadFile(tmp);
+    const pdf = await w.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: 'A4' });
+    fs.writeFileSync(dest, pdf);
+  } finally { try { w.destroy(); } catch (_) {} try { fs.unlinkSync(tmp); } catch (_) {} }
+  shell.showItemInFolder(dest);
+  return { caminho: dest };
+}));
 const _ctMod = _mod('fiscal-contador');
 ipcMain.handle('contador:ler', () => _ctMod(() => contadorSefin.ler()));
 ipcMain.handle('contador:dados', () => _ctMod(() => contadorSefin.dados()));
