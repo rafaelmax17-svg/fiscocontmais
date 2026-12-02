@@ -50,12 +50,6 @@
     raiz.innerHTML = `<div class="xc">
       <div class="xc-hd"><img src="img/menu/m-fiscal-xmlcorr.png" alt=""><div><h2>Corretor de XMLs</h2>
         <div class="sub">Completa o endereço do cliente que veio sem endereço no XML, para o Domínio importar a nota.</div></div></div>
-      <div class="xc-card"><b>O que é corrigido</b><ul>
-        <li><b>NFS-e (padrão nacional):</b> tomador sem endereço.</li>
-        <li><b>NF-e (modelo 55):</b> destinatário sem endereço ou sem UF/município.</li>
-        <li>O endereço incluído usa o <b>município, a UF e o CEP do emitente</b>; rua "NAO INFORMADO", número "S/N" e bairro "NAO INFORMADO".</li>
-        <li>Cliente do exterior e NFC-e não são alterados.</li></ul>
-        <div style="margin-top:8px;color:#5b6488;font-size:12px">Os XMLs originais <b>não são alterados</b>: as cópias corrigidas vão para a subpasta <b>XML corrigidos (importar no Dominio)</b>, com um relatório (planilha CSV) do que mudou em cada nota. A assinatura digital da cópia deixa de valer — use a cópia só para importar no Domínio.</div></div>
       <div class="xc-card xc-bar">
         <button class="xc-bt lt" id="xcPasta" ${S.busy ? 'disabled' : ''}>Escolher pasta</button>
         <button class="xc-bt lt" id="xcArqs" ${S.busy ? 'disabled' : ''}>Escolher arquivos</button>
