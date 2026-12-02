@@ -5394,20 +5394,33 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
                             f'Resposta da Receita: {resp.text[:300]}')
                 break
             rejeicoes_vazias = 0
+            # achado real (Rafael, 02/12/2026): a recusa por falta de procuração vem com HTTP 400 — o teste do código HTTP
+            # vinha antes e a tela mostrava o JSON cru. Agora os erros que a Receita informa são lidos primeiro.
+            if dados and dados.get('Erros'):
+                e2245 = next((e for e in dados['Erros'] if e.get('Codigo') == 'E2245'), None)
+                if e2245:
+                    desc = str(e2245.get('Descricao', ''))
+                    docs = [_re.sub(r'\D', '', x) for x in _re.findall(r'\d[\d./-]{12,}\d', desc)]
+                    fmt = lambda c: f'{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}' if len(c) == 14 else c
+                    if len(docs) >= 2:
+                        erro = (f'Sem procuração (E2245): a empresa {fmt(docs[0])} não deu procuração ao CNPJ {fmt(docs[1])}, '
+                                'que é o titular do certificado usado no download. Confira: (1) se este é o certificado do escritório, '
+                                'a empresa precisa outorgar a procuração para ele no Portal de Serviços da Receita Federal '
+                                '(servicos.receitafederal.gov.br); (2) se a ideia era usar o certificado da própria empresa, o certificado '
+                                'cadastrado para ela é de outro CNPJ — troque o certificado no cadastro. Nada foi baixado.')
+                    else:
+                        erro = ('Sem procuração (E2245): a empresa não deu procuração ao titular do certificado usado no download '
+                                f'("{desc}"). A empresa precisa outorgar a procuração no Portal de Serviços da Receita Federal '
+                                '(servicos.receitafederal.gov.br), ou o certificado cadastrado precisa ser o da própria empresa. Nada foi baixado.')
+                else:
+                    erro = 'A Receita recusou a consulta: ' + '; '.join(
+                        f"{e.get('Codigo', '')} — {e.get('Descricao', '')}".strip(' —') for e in dados['Erros'])
+                break
             if resp.status_code != 200:
                 erro = f'A Receita respondeu {resp.status_code}: {resp.text[:300]}'
                 break
             if dados is None:
                 erro = 'A Receita respondeu algo que não consegui interpretar (não é JSON válido).'
-                break
-            if dados.get('Erros'):
-                e2245 = next((e for e in dados['Erros'] if e.get('Codigo') == 'E2245'), None)
-                if e2245:
-                    erro = ('Sem procuração (E2245): a Receita informou que esta empresa não outorgou procuração ao titular '
-                            f'do certificado do escritório ("{e2245.get("Descricao", "")}"). A empresa precisa cadastrar a '
-                            'procuração no Portal de Serviços da Receita Federal (servicos.receitafederal.gov.br). Nada foi baixado.')
-                else:
-                    erro = f'A Receita retornou erro: {dados["Erros"]}'
                 break
 
             lote = dados.get('LoteDFe') or []
