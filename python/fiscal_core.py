@@ -5217,19 +5217,32 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
 
     import requests
 
-    def _get_com_retry(url, cert_tupla, tentativas=4, accept='application/json'):
+    # achado real (Rafael, 02/12/2026): o ADN fecha a conexão sem responder ("RemoteDisconnected") no meio da
+    # varredura, depois da 1ª página — 4 tentativas em ~12 s não bastavam. Agora: 6 tentativas com espera crescente
+    # (~1min30 no total) e também nova tentativa quando o ADN responde "ocupado" (429/502/503/504).
+    _ESPERAS = (3, 6, 12, 25, 40)
+
+    def _get_com_retry(url, cert_tupla, tentativas=6, accept='application/json'):
         ultimo_erro = None
         for tentativa in range(1, tentativas + 1):
             try:
-                return requests.get(
+                r = requests.get(
                     url, cert=cert_tupla,
                     headers={'Accept': accept, 'Connection': 'close', 'User-Agent': 'FiscoCont+'},
-                    timeout=45,
+                    timeout=60,
                 )
-            except requests.exceptions.RequestException as e:
+                if r.status_code in (429, 502, 503, 504) and tentativa < tentativas:
+                    try:
+                        espera = min(60, int(r.headers.get('Retry-After') or 0))
+                    except ValueError:
+                        espera = 0
+                    _time.sleep(max(espera, _ESPERAS[tentativa - 1]))
+                    continue
+                return r
+            except requests.exceptions.RequestException as e:      # inclui SSLError: "bad record mac" é falha passageira
                 ultimo_erro = e
                 if tentativa < tentativas:
-                    _time.sleep(2 * tentativa)
+                    _time.sleep(_ESPERAS[tentativa - 1])
         raise ultimo_erro
 
     try:
@@ -5250,6 +5263,7 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
     erro = None
     aviso = None
     rejeicoes_vazias = 0
+    retomar_nsu = None
     nsus_vistos = set()
     tentou_cnpj_consulta = False
     variante = {'accept': 'application/json', 'lote': True}
@@ -5299,15 +5313,39 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
                 # como a de UM documento — e no NSU 0 responde 400 "REJEICAO" sem motivo (achado real, Rafael, 01/11).
                 qs = (['lote=true'] if variante['lote'] else []) + ([f'cnpjConsulta={cnpj_consulta}'] if cnpj_consulta else [])
                 url = f'{base_url}/contribuintes/DFe/{nsu}' + ('?' + '&'.join(qs) if qs else '')
+                if paginas:
+                    _time.sleep(1)      # uma pausa curta entre as páginas: consultas em rajada fazem o ADN derrubar a conexão
                 resp = _get_com_retry(url, (cert_path_pem, key_path_pem), accept=variante['accept'])
             except requests.exceptions.SSLError as e:
+                if paginas > 0:
+                    retomar_nsu = nsu
+                    aviso = (f'A conexão segura com o Ambiente Nacional da NFS-e caiu no meio do download, depois de {paginas} página(s), '
+                             'mesmo tentando de novo por cerca de 1 minuto e meio. As notas lidas até aqui foram salvas. '
+                             'Clique em baixar de novo (mesmo período): o sistema continua de onde parou.')
+                    break
+                if _re.search(r'BAD_RECORD_MAC|DECRYPTION_FAILED|UNEXPECTED_EOF|EOF occurred|connection reset', str(e), _re.I):
+                    erro = ('A conexão segura com o Ambiente Nacional da NFS-e (Receita) caiu durante a consulta, mesmo tentando '
+                            '6 vezes por cerca de 1 minuto e meio. É falha passageira da conexão (do ADN ou da internet), não do '
+                            'certificado — tente de novo em alguns minutos. Nada foi baixado desta vez. '
+                            f'Detalhe técnico: {e}')
+                    break
                 erro = ('Falha de conexão segura (TLS) com a Receita, mesmo tentando de novo várias vezes. '
                         'Costuma ser antivírus com "inspeção de HTTPS" ativada, VPN, ou instabilidade na rede — '
                         'tente desativar temporariamente a inspeção de HTTPS do antivírus pra esse programa, ou '
                         f'testar em outra rede. Detalhe técnico: {e}')
                 break
             except requests.exceptions.RequestException as e:
-                erro = f'Não consegui conectar com a Receita, mesmo tentando de novo: {e}'
+                if paginas > 0:
+                    # já tinha lido páginas: guarda o que veio e deixa o ponto para continuar dali no próximo download
+                    retomar_nsu = nsu
+                    aviso = (f'O Ambiente Nacional da NFS-e (Receita) derrubou a conexão no meio do download, depois de {paginas} '
+                             f'página(s), mesmo tentando de novo por cerca de 1 minuto e meio. As notas lidas até aqui foram salvas. '
+                             'Clique em baixar de novo (mesmo período): o sistema continua de onde parou, sem repetir o que já veio.')
+                else:
+                    erro = ('O Ambiente Nacional da NFS-e (Receita) fechou a conexão sem responder, mesmo tentando 6 vezes por '
+                            'cerca de 1 minuto e meio. Costuma ser instabilidade ou excesso de consultas no próprio ADN — '
+                            'tente de novo em alguns minutos. Nada foi baixado desta vez. '
+                            f'Detalhe técnico: {e}')
                 break
             try:
                 dados = resp.json()
@@ -5467,6 +5505,16 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
                         os.remove(pdf_velho)
                 except OSError:
                     pass
+    # download retomado: o cancelamento pode chegar agora para uma nota gravada na parte anterior do download
+    if nsu_inicial and chaves_canceladas:
+        ja_nesta = {c for c, _x, _s, _m in notas_brutas}
+        for chave in chaves_canceladas - ja_nesta:
+            for velho in glob.glob(os.path.join(glob.escape(pasta_base), '*', glob.escape(nome_empresa), 'NFS-e', 'XML', '*', glob.escape(chave) + '.xml')):
+                try:
+                    os.replace(velho, velho[:-4] + '.CANCELADA.xml')
+                    canceladas_qtd += 1
+                except OSError:
+                    pass
     pdfs_gerados, pdfs_erro = 0, 0
     pdfs_erros_det = []     # [{nnfse, chave, motivo}] — achado real (Rafael, 14/10): "1 com erro ao gerar" sem dizer qual nem por quê
     for chave, xml_texto, subpasta, competencia in notas_brutas:
@@ -5510,7 +5558,7 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
         'erro': erro, 'aviso': aviso, 'consulta_com_cnpj': tentou_cnpj_consulta, 'salvos': salvos, 'ignorados_fora_periodo': ignorados_fora_periodo,
         'canceladas': canceladas_qtd, 'pdfs_gerados': pdfs_gerados, 'pdfs_erro': pdfs_erro, 'pdfs_erros': pdfs_erros_det,
         'outros_cnpj': outros_cnpj,
-        'paginas_lidas': paginas, 'ultimo_nsu': ultimo_nsu_visto,
+        'paginas_lidas': paginas, 'ultimo_nsu': ultimo_nsu_visto, 'retomar_nsu': retomar_nsu, 'nsu_inicial': int(nsu_inicial or 0),
         'pasta': (pasta_nfse_mes(max((c for _a, _b, _s, c in notas_brutas), key=lambda c: (c != 'sem-data', c)))
                   if notas_brutas else pasta_base),
         'pastas': sorted({pasta_nfse_mes(c) for _a, _b, _s, c in notas_brutas}),

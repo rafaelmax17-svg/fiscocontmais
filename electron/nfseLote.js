@@ -59,6 +59,11 @@ const PAUSA_ENTRE_EMPRESAS_MS = 4000;
 const PAUSA_ANTES_DE_REPETIR_MS = 20000;
 const _espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const _ehRejeicaoSemMotivo = (r) => r.status === 'erro' && /REJEICAO/.test(r.motivo || '') && !r.salvos;
+// achado real (Rafael, 02/12/2026): num lote de 38 empresas, 6 falharam por queda de conexão do ADN ("RemoteDisconnected",
+// "bad record mac") — falha passageira. No fim do lote, essas (e as que pararam no meio) são tentadas de novo; a que parou no
+// meio continua do NSU onde parou.
+const _ehQuedaDeConexao = (r) => (r.status === 'erro' && /conex|TLS|RemoteDisconnected|Connection aborted|record mac|Max retries|timed out/i.test(r.motivo || ''))
+  || /continua de onde parou/.test(r.aviso || '');
 
 async function executarLote(opcoes) {
   const { empresas, onProgresso = () => {}, cancelado = () => false } = opcoes;
@@ -67,7 +72,7 @@ async function executarLote(opcoes) {
     if (i > 0 && !cancelado()) await _espera(PAUSA_ENTRE_EMPRESAS_MS);
     resultados.push(await _umaEmpresa(opcoes, empresas[i], i, empresas.length));
   }
-  const repetir = resultados.map((r, k) => (_ehRejeicaoSemMotivo(r) ? k : -1)).filter((k) => k >= 0);
+  const repetir = resultados.map((r, k) => (_ehRejeicaoSemMotivo(r) || _ehQuedaDeConexao(r) ? k : -1)).filter((k) => k >= 0);
   if (repetir.length && !cancelado()) {
     await _espera(PAUSA_ANTES_DE_REPETIR_MS);
     for (let j = 0; j < repetir.length && !cancelado(); j++) {
@@ -75,7 +80,10 @@ async function executarLote(opcoes) {
       if (j > 0) await _espera(PAUSA_ENTRE_EMPRESAS_MS);
       onProgresso({ fase: 'repetindo', i: j + 1, total: repetir.length, nome: empresas[k].razaoSocial });
       const novo = await _umaEmpresa(opcoes, empresas[k], k, empresas.length);
-      if (!_ehRejeicaoSemMotivo(novo)) novo.aviso = [novo.aviso, 'Baixada na segunda tentativa: a Receita recusou a primeira consulta sem informar o motivo.'].filter(Boolean).join(' ');
+      const antes = resultados[k];
+      if (_ehRejeicaoSemMotivo(antes) && !_ehRejeicaoSemMotivo(novo)) novo.aviso = [novo.aviso, 'Baixada na segunda tentativa: a Receita recusou a primeira consulta sem informar o motivo.'].filter(Boolean).join(' ');
+      else if (_ehQuedaDeConexao(antes) && !_ehQuedaDeConexao(novo)) novo.aviso = [novo.aviso, 'Baixada na segunda tentativa: na primeira, a conexão com a Receita caiu.'].filter(Boolean).join(' ');
+      if (antes.salvos && novo.status !== 'erro') novo.salvos = (novo.salvos || 0) + antes.salvos;      // retomada: soma o que já tinha vindo
       resultados[k] = novo;
     }
   }

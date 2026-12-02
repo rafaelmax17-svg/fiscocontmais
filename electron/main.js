@@ -1621,9 +1621,13 @@ async function _baixarNfseEmpresa(empresa, dataInicial, dataFinal, gerarPdf) {
     // exatamente o caso de uma empresa com serviço tomado meses atrás.
     // Por período, sempre busca desde o início (NSU 0); o ultimoNsu fica
     // guardado pra quando eu construir o modo "sincronizar" de verdade.
+    // achado real (Rafael, 02/12/2026): o ADN derruba a conexão no meio da varredura. Quando isso acontece, o
+    // Python devolve retomar_nsu; o próximo download do MESMO período (até 3 dias depois) continua dali.
+    const ret = ((_lerIndiceCert().empresas || []).find((e) => e.id === empresa.id) || empresa).nfseRetomar;     // relê: no lote o objeto é de antes
+    const nsuIni = ret && ret.inicio === dataInicial && ret.fim === dataFinal && (Date.now() - Date.parse(ret.em || 0)) < 3 * 864e5 ? ret.nsu : 0;
     const args = ['baixar-nfse', pfxPath, '--senha', senha, '--empresa', empresa.razaoSocial,
       '--cnpj', empresa.cnpj, '--pasta', pastaBase, '--inicio', dataInicial, '--fim', dataFinal,
-      '--nsu', '0', '--json', jsonTmp];
+      '--nsu', String(nsuIni || 0), '--json', jsonTmp];
     if (gerarPdf === false) args.push('--sem-pdf');
     if (empresa.tipo === 'filial' || empresa.tipo === 'procuracao') args.push('--cnpj-consulta', empresa.cnpj);
     await runFiscal(args, jsonTmp);
@@ -1635,7 +1639,12 @@ async function _baixarNfseEmpresa(empresa, dataInicial, dataFinal, gerarPdf) {
       if (alvo) {
         alvo.ultimoNsu = resultado.ultimo_nsu || alvo.ultimoNsu;
         alvo.ultimoDownload = new Date().toISOString();
+        if (resultado.retomar_nsu) alvo.nfseRetomar = { nsu: resultado.retomar_nsu, inicio: dataInicial, fim: dataFinal, em: new Date().toISOString() };
+        else delete alvo.nfseRetomar;
         _salvarIndiceCert(indice);
+      }
+      if (nsuIni && !resultado.retomar_nsu) {
+        resultado.aviso = [resultado.aviso, 'Download retomado de onde o anterior parou e concluído: as notas do período estão completas.'].filter(Boolean).join(' ');
       }
     }
     if (!resultado.erro) {
