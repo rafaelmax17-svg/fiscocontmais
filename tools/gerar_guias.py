@@ -24,6 +24,7 @@ sys.path.insert(0, str(FONTES))
 from expl_e import E  # noqa: E402
 from expl_s import S  # noqa: E402
 from rej_expl import R  # noqa: E402
+from cfop_pratica import pratica, SIGLAS  # noqa: E402
 
 ESPELHO = {'1': '5', '2': '6', '3': '7', '5': '1', '6': '2', '7': '3'}
 TIPO = {'1': ('Entrada', 'Dentro do estado'), '2': ('Entrada', 'De outro estado'), '3': ('Entrada', 'Do exterior'),
@@ -92,6 +93,9 @@ def cfop():
                     'ind': [n for n in ('devol', 'retor', 'anula', 'remes', 'comb', 'comunica', 'transp') if v.get(n)],
                     'ibscbs': bool(v.get('exc_ibscbs')),
                     's': troca(d[0], o), 'u': [troca(x, o) for x in d[1]], 'n': nao, 'e': troca(d[3], o), 'rel': rel[:8]})
+        out[-1]['p'] = pratica(k)
+        todo = ' '.join([out[-1]['s'], out[-1]['e'], v['tit']] + out[-1]['u'] + out[-1]['p'] + [x[0] for x in nao])
+        out[-1]['gl'] = [[sg, SIGLAS[sg]] for sg in SIGLAS if re.search(r'(?<![\w-])' + re.escape(sg) + r'(?![\w-])', todo)]
     return out
 
 

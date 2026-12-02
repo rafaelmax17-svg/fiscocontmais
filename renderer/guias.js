@@ -19,7 +19,7 @@
 .gx-b{border-radius:13px;padding:12px 14px;font-size:13.5px;line-height:1.55;background:#f6f8fc}.gx-b h4{margin:0 0 6px;font-size:11px;letter-spacing:.08em;display:flex;gap:7px;align-items:center}
 .gx-b ul{margin:0;padding-left:18px}.gx-w{grid-column:span 2}
 .gx-sp h4{color:#2f4fd6}.gx-ok{background:#f0fdf4}.gx-ok h4{color:#15803d}.gx-no{background:#fef2f2}.gx-no h4{color:#b91c1c}
-.gx-ex{background:#fff7ed}.gx-ex h4{color:#9a3412}.gx-of{background:#f8fafc;border:1px dashed #d6dbe8}.gx-of h4{color:#475569}
+.gx-ex{background:#fff7ed}.gx-ex h4{color:#9a3412}.gx-of{background:#f8fafc;border:1px dashed #d6dbe8}.gx-of h4{color:#475569}.gx-gl{background:#fafafa;font-size:12px;color:#475569}.gx-gl h4{color:#64748b}.gx-gl div{margin:2px 0}
 .gx-rl h4{color:#1f2a5a}.gx-rel{display:flex;flex-wrap:wrap;gap:7px}
 .gx-go{font-weight:800;color:#1f2a5a;background:#e8ecf6;border-radius:6px;padding:1px 6px;cursor:pointer;text-decoration:none;white-space:nowrap}
 .gx-go:hover{background:#c7d2fe}
@@ -117,7 +117,9 @@
 <div class="gx-b gx-ok gx-an"><h4>✔ QUANDO USAR</h4><ul>${it.u.map((u) => `<li>${ligaCfop(u)}</li>`).join('')}</ul></div>
 <div class="gx-b gx-no gx-an"><h4>✖ QUANDO NÃO USAR — E QUAL É O CERTO</h4><ul>${nao || '<li>Não há código parecido para confundir.</li>'}</ul></div>
 <div class="gx-b gx-ex gx-w gx-an"><h4>📦 EXEMPLO PRÁTICO</h4>${ligaCfop(it.e)}</div>
+${it.p && it.p.length ? `<div class="gx-b gx-w gx-an" style="background:#f0f9ff;border-color:#bae6fd"><h4 style="color:#075985">🧾 NA PRÁTICA — ICMS, ESTOQUE E FINANCEIRO</h4><ul>${it.p.map((x) => `<li>${ligaCfop(x)}</li>`).join('')}</ul></div>` : ''}
 <div class="gx-b gx-of gx-w gx-an"><h4>📜 NOTA EXPLICATIVA OFICIAL</h4>${ligaCfop(it.nota)}</div>
+${it.gl && it.gl.length ? `<div class="gx-b gx-w gx-an gx-gl"><h4>🔤 SIGLAS DESTA FICHA</h4>${it.gl.map(([s, d]) => `<div><b>${esc(s)}</b> — ${esc(d)}</div>`).join('')}</div>` : ''}
 ${it.rel.length ? `<div class="gx-b gx-rl gx-w gx-an"><h4>⇄ CFOPs RELACIONADOS</h4><div class="gx-rel">${it.rel.map((c) => go('cfop', c)).join('')}</div></div>` : ''}</div></article>`;
   }
 
