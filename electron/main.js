@@ -1647,8 +1647,19 @@ async function _baixarNfseEmpresa(empresa, dataInicial, dataFinal, gerarPdf) {
     // guardado pra quando eu construir o modo "sincronizar" de verdade.
     // achado real (Rafael, 02/12/2026): o ADN derruba a conexão no meio da varredura. Quando isso acontece, o
     // Python devolve retomar_nsu; o próximo download do MESMO período (até 3 dias depois) continua dali.
-    const ret = ((_lerIndiceCert().empresas || []).find((e) => e.id === empresa.id) || empresa).nfseRetomar;     // relê: no lote o objeto é de antes
-    const nsuIni = ret && ret.inicio === dataInicial && ret.fim === dataFinal && (Date.now() - Date.parse(ret.em || 0)) < 3 * 864e5 ? ret.nsu : 0;
+    const atual = (_lerIndiceCert().empresas || []).find((e) => e.id === empresa.id) || empresa;     // relê: no lote o objeto é de antes
+    const ret = atual.nfseRetomar;
+    let nsuIni = ret && ret.inicio === dataInicial && ret.fim === dataFinal && (Date.now() - Date.parse(ret.em || 0)) < 3 * 864e5 ? ret.nsu : 0;
+    // achado real (Rafael, 02/12/2026): todo download varria a empresa desde o NSU 0 (anos de notas, dezenas de páginas) —
+    // demorava e multiplicava as consultas que o ADN derruba. Depois de uma varredura completa, o sistema guarda o 1º NSU
+    // de cada mês (data de geração da Receita) e começa um mês ANTES do período pedido: a nota é distribuída depois de
+    // emitida, então nada do período fica para trás.
+    if (!nsuIni && atual.nfseMarcosCompleto && atual.nfseMarcos) {
+      const [a, m] = String(dataInicial).slice(0, 7).split('-').map(Number);
+      const limite = `${m === 1 ? a - 1 : a}-${String(m === 1 ? 12 : m - 1).padStart(2, '0')}`;
+      const meses = Object.keys(atual.nfseMarcos).filter((k) => k <= limite).sort();
+      if (meses.length) nsuIni = Math.max(0, Number(atual.nfseMarcos[meses[meses.length - 1]]) - 1);
+    }
     const args = ['baixar-nfse', pfxPath, '--senha', senha, '--empresa', empresa.razaoSocial,
       '--cnpj', empresa.cnpj, '--pasta', pastaBase, '--inicio', dataInicial, '--fim', dataFinal,
       '--nsu', String(nsuIni || 0), '--json', jsonTmp];
@@ -1665,6 +1676,10 @@ async function _baixarNfseEmpresa(empresa, dataInicial, dataFinal, gerarPdf) {
         alvo.ultimoDownload = new Date().toISOString();
         if (resultado.retomar_nsu) alvo.nfseRetomar = { nsu: resultado.retomar_nsu, inicio: dataInicial, fim: dataFinal, em: new Date().toISOString() };
         else delete alvo.nfseRetomar;
+        const mc = { ...(alvo.nfseMarcos || {}) };
+        for (const [k, v] of Object.entries(resultado.marcos || {})) if (!(k in mc) || v < mc[k]) mc[k] = v;
+        alvo.nfseMarcos = mc;
+        if (!nsuIni && !resultado.retomar_nsu) alvo.nfseMarcosCompleto = true;     // varreu desde o NSU 0 até o fim
         _salvarIndiceCert(indice);
       }
       if (nsuIni && !resultado.retomar_nsu) {

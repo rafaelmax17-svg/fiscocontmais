@@ -5264,6 +5264,7 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
     aviso = None
     rejeicoes_vazias = 0
     retomar_nsu = None
+    marcos = {}      # 'AAAA-MM' (DataHoraGeracao da Receita) -> menor NSU visto: o próximo download começa perto do período
     nsus_vistos = set()
     tentou_cnpj_consulta = False
     variante = {'accept': 'application/json', 'lote': True}
@@ -5314,7 +5315,7 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
                 qs = (['lote=true'] if variante['lote'] else []) + ([f'cnpjConsulta={cnpj_consulta}'] if cnpj_consulta else [])
                 url = f'{base_url}/contribuintes/DFe/{nsu}' + ('?' + '&'.join(qs) if qs else '')
                 if paginas:
-                    _time.sleep(1)      # uma pausa curta entre as páginas: consultas em rajada fazem o ADN derrubar a conexão
+                    _time.sleep(0.5)    # uma pausa curta entre as páginas: consultas em rajada fazem o ADN derrubar a conexão
                 resp = _get_com_retry(url, (cert_path_pem, key_path_pem), accept=variante['accept'])
             except requests.exceptions.SSLError as e:
                 if paginas > 0:
@@ -5426,6 +5427,9 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
                     continue
                 nsus_vistos.add(nsu_item)
                 ultimo_nsu_visto = max(ultimo_nsu_visto, nsu_item)
+                ym = str(item.get('DataHoraGeracao') or '')[:7]
+                if _re.match(r'\d{4}-\d{2}$', ym) and nsu_item < marcos.get(ym, 10 ** 12):
+                    marcos[ym] = nsu_item
 
                 xml_b64 = item.get('ArquivoXml')
                 if not xml_b64:
@@ -5558,7 +5562,7 @@ def baixar_nfse_adn(cert_path, senha, data_inicial, data_final, pasta_base, nome
         'erro': erro, 'aviso': aviso, 'consulta_com_cnpj': tentou_cnpj_consulta, 'salvos': salvos, 'ignorados_fora_periodo': ignorados_fora_periodo,
         'canceladas': canceladas_qtd, 'pdfs_gerados': pdfs_gerados, 'pdfs_erro': pdfs_erro, 'pdfs_erros': pdfs_erros_det,
         'outros_cnpj': outros_cnpj,
-        'paginas_lidas': paginas, 'ultimo_nsu': ultimo_nsu_visto, 'retomar_nsu': retomar_nsu, 'nsu_inicial': int(nsu_inicial or 0),
+        'paginas_lidas': paginas, 'ultimo_nsu': ultimo_nsu_visto, 'retomar_nsu': retomar_nsu, 'nsu_inicial': int(nsu_inicial or 0), 'marcos': marcos,
         'pasta': (pasta_nfse_mes(max((c for _a, _b, _s, c in notas_brutas), key=lambda c: (c != 'sem-data', c)))
                   if notas_brutas else pasta_base),
         'pastas': sorted({pasta_nfse_mes(c) for _a, _b, _s, c in notas_brutas}),
