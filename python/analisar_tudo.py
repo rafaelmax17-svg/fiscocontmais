@@ -8,7 +8,8 @@ Ordem (é também a ordem de aplicação, uma sobre a outra, no mesmo arquivo):
   1·) NCM × XML das entradas ....... ncm_xml (0200 COD_NCM pelo NCM do item na NF-e do fornecedor; antes da ICMS-ST)
   1a) Uso e consumo como revenda .. uso_consumo_cfop (produto "USO E CONSUMO" com CFOP de revenda/industrialização → x.556/x.407/x.557)
   1c) ICMS-ST na entrada .......... st_entrada_ro (produto da ST de RO lançado como tributado → x.403/x.401 e CST 60;
-                                    x.403 com CST tributado → x.102 se o XML mostrar tributado de fato)
+                                    x.403 com CST tributado → x.102 se o XML mostrar tributado de fato; vinho fora da
+                                    ST desde 01/09/2026 lançado como ST → x.102 com o ICMS do XML, se o XML for tributado)
   1b) Combustível × uso e consumo  combustivel_cfop (x.556/x.407 → x.653; antes do DIFAL, que não vale para combustível)
   2) Uso e consumo · DIFAL e crédito  difal_ro (CFOP pela UF, DIFAL, balcão, frete, crédito em uso e consumo)
   3) Desconto × XML .............. desconto_xml
@@ -375,12 +376,16 @@ def analisar(sped, xml_dir, permitidas=None):
 
     # 1c) ICMS-ST na entrada (RICMS/RO, Anexo VI, Parte 2)
     if ca_st is not None:
-        rot = {'st': 'produto da ST lançado como tributado', 'cst': 'CFOP de ST com CST tributado: o XML traz ST', 'trib': 'CFOP de ST, mas o XML traz tributado'}
+        rot = {'st': 'produto da ST lançado como tributado', 'cst': 'CFOP de ST com CST tributado: o XML traz ST', 'trib': 'CFOP de ST, mas o XML traz tributado',
+               'vinho': 'vinho lançado como ST, mas o XML traz tributado'}
         lin = [{'sel': i['id'], 'nota': f"NF {_num(i['num'])} · {i['forn']}",
                 'det': f"{i['descr']} · NCM {i['ncm'] or '—'} · CFOP {i['cfop_de']} → {i['cfop_para']} · CST {i['cst_de']} → {i['cst_para']} · {rot[i['regra']]}: {i['motivo']}"
                        + (f" · crédito de ICMS R$ {_fm(i['icms'])} sai" if i['regra'] in ('st', 'cst') and i['icms'] > 0.004 else '')
                        + ((f" · só muda o CFOP: o crédito de R$ {_fm(i['icms'])} do SPED fica" if i['icms'] > 0.004
-                           else ' · só muda o CFOP: o SPED não tem crédito neste item e o sistema não lança') if i['regra'] == 'trib' else ''),
+                           else ' · só muda o CFOP: o SPED não tem crédito neste item e o sistema não lança') if i['regra'] == 'trib' else '')
+                       + ((f" · crédito de ICMS R$ {_fm(i['icms_xml'] - i['icms'])} entra (base R$ {_fm(i['bc_xml'])}, alíquota {_fm(i['aliq_xml'])}%)"
+                           if i['icms_xml'] - i['icms'] > 0.004 else (' · sem ICMS no item: o crédito do Simples entra pela etapa do Simples' if i.get('simples') else ''))
+                          if i['regra'] == 'vinho' else ''),
                 'valor': i['valor'], 'marcado': True} for i in ca_st['itens']]
         r = ca_st['resumo']
         extra = []
@@ -389,13 +394,21 @@ def analisar(sped, xml_dir, permitidas=None):
         if r['sem_retencao']:
             extra.append(f"{r['sem_retencao']} item(ns) de produto da ST comprados SEM a ST retida pelo fornecedor (ICMS destacado R$ {_fm(r['sem_retencao_icms'])}) "
                          "ficam como estão: o crédito só sai quando a ST já foi paga; sem retenção, a ST é recolhida na entrada (antecipação) ou a venda sai com débito")
+        if r.get('vinho_st_xml'):
+            ns = sorted({f"NF {_num(v['num'])} ({v['forn']})" for v in ca_st.get('vinho_st') or []})
+            extra.append(f"ATENÇÃO: {r['vinho_st_xml']} item(ns) de vinho em nota emitida a partir de 01/09/2026 com ST retida pelo fornecedor no XML — "
+                         f"o vinho saiu da ST (Dec. 31.963/26); o SPED não foi alterado, trate com o fornecedor: {', '.join(ns[:8])}{' …' if len(ns) > 8 else ''}")
+        if r.get('vinho_sem_xml'):
+            extra.append(f"{r['vinho_sem_xml']} item(ns) de vinho lançados como ST sem o XML da nota: anexe os XMLs para conferir")
         if r['sem_xml'] or r['st_sem_xml']:
             extra.append(f"{r['sem_xml'] + r['st_sem_xml']} item(ns) sem o XML da nota: anexe os XMLs para conferir")
-        etapas.append({'key': 'stent', 'titulo': 'ICMS-ST na entrada', 'desc': 'produto da ST de RO (Anexo VI) lançado como tributado, com a ST retida no XML → 1.403 / 1.401 e CST 60, sem crédito; 1.403 com CST tributado → 1.102 quando o XML mostra tributado'
+        etapas.append({'key': 'stent', 'titulo': 'ICMS-ST na entrada', 'desc': 'produto da ST de RO (Anexo VI) lançado como tributado, com a ST retida no XML → 1.403 / 1.401 e CST 60, sem crédito; 1.403 com CST tributado → 1.102 quando o XML mostra tributado; vinho (fora da ST desde 01/09/2026) lançado como ST → 1.102 com o ICMS do XML quando o XML mostra tributado'
                        + (' · ' + ' · '.join(extra) if extra else ''),
                        'qtd': f"{r['itens']} item(ns) · {r['notas']} nota(s)" if r['itens'] else 'nada encontrado',
-                       'valor': f"crédito − R$ {_fm(r['credito'])}" if r['credito'] else '', 'badge': 'pode corrigir' if r['itens'] else 'sem correção',
-                       'tipo': 'auto' if r['itens'] else 'zero',
+                       'valor': ' · '.join(x for x in (f"crédito − R$ {_fm(r['credito'])}" if r['credito'] else '',
+                                                        f"crédito + R$ {_fm(r['credito_vinho'])}" if r.get('credito_vinho', 0) > 0.004 else '') if x),
+                       'badge': 'pode corrigir' if r['itens'] else ('verificar' if r.get('vinho_st_xml') else 'sem correção'),
+                       'tipo': 'auto' if r['itens'] else ('decidir' if r.get('vinho_st_xml') else 'zero'),
                        'grupos': [{'id': 'stent', 'titulo': 'Itens com CFOP / CST de ST para acertar', 'sugestao': 'CFOP e CST da ST', 'linhas': lin}] if lin else []})
 
     # 1b) combustível e lubrificante com CFOP de uso e consumo → x.653 (antes do DIFAL)
@@ -782,7 +795,8 @@ def aplicar(sped, xml_dir, escolhas, permitidas=None):
                                        'erro': 'Com a correção a empresa passa a ter ICMS a recolher e o SPED não tem guia (E116). Informe o vencimento e o código de receita da guia.'}
                 return None, enc, {'erro': f"ICMS-ST na entrada: {r['erro']}", 'etapa': 'ICMS-ST na entrada'}
             final = novo
-            resumo['stent'] = {'itens': r['itens'], 'notas': r['notas'], 'credito': round(r['credito_retirado'], 2), 'st': r['st'], 'cst': r['cst'], 'trib': r['trib']}
+            resumo['stent'] = {'itens': r['itens'], 'notas': r['notas'], 'credito': round(r['credito_retirado'], 2), 'st': r['st'], 'cst': r['cst'], 'trib': r['trib'],
+                               'vinho': r.get('vinho', 0), 'credito_incluido': round(r.get('credito_incluido', 0), 2)}
             avisos += r.get('avisos') or []
     auto, dec, an, sn = ls.plano_empresa(final, xmls, lidos)
     resumo['validacao'] = {'feito': sum((rc.get(k) or 0) for k in ('c191_removidos', 'e500_linhas_removidas', 'gtin_limpos', 'cest_limpos',

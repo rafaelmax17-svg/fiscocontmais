@@ -34,6 +34,18 @@
    • Despesa fica de fora: acumulador de despesa (COD_NAT 7xxx), produto de uso e consumo (0200 tipo 07 ou descrição
      "USO E CONSUMO").
    • Sem XML da nota não dá para saber: não é listado.
+
+3) Vinho fora da ST desde 1º/09/2026 (CEST 02.024.00 revogado pelo Dec. 31.963/26)
+   Vinho (NCM 2204 ou CEST 02.024.00) em nota emitida a partir de 1º/09/2026 e lançado no SPED como ST (CFOP x.403 /
+   x.401 ou CST 10/30/60/70) — o XML decide:
+   • XML tributado, sem ST (CST 00/20/… e sem vICMSST) → corrige: x.403/x.102 → x.102, x.401/x.101 → x.101; CST =
+     origem + CST do XML; base, alíquota e ICMS do XML; o crédito entra no campo 06 do E110 (e o E116 acompanha).
+     Fornecedor do Simples (CSOSN 101/102/103/300/400/900 sem ST): CFOP como acima e CST origem + 90, sem ICMS no
+     C170 — o crédito permitido (pCredSN/vCredICMSSN) é lançado pela etapa "Crédito de fornecedor do Simples"
+     (C197 RO00000001, IN 017/2016/GAB/CRE), que roda depois desta.
+   • XML com ST retida pelo fornecedor → NÃO mexe; só avisa (o fornecedor reteve ST de produto que já saiu da lista).
+   • Nota emitida antes de 1º/09/2026 → continua ST (não entra). Sem XML → não mexe (pede o XML).
+   • Só compra para revenda ou industrialização (x.403, x.401, x.102, x.101); uso e consumo e ativo ficam de fora.
 Gera arquivo NOVO; o original nunca é alterado.
 """
 import re
@@ -49,6 +61,18 @@ TAB_FORA = {'VII', 'VIII', 'XXVI'}
 CSOSN_ST = {'201', '202', '203', '500'}
 NOVO_ST = {'102': '403', '101': '401'}
 NOVO_TRIB = {'403': '102', '401': '101'}
+VINHO_NCM, VINHO_CEST, VINHO_DESDE = '2204', '0202400', '20260901'
+VINHO_CFOP = {'403': '102', '102': '102', '401': '101', '101': '101'}
+CST_ST = ('10', '30', '60', '70')
+
+
+def _dt8(d):
+    d = _so_dig(d)
+    return d[4:8] + d[2:4] + d[:2] if len(d) == 8 else ''
+
+
+def eh_vinho(ncm, cest):
+    return _so_dig(ncm).startswith(VINHO_NCM) or _so_dig(cest) == VINHO_CEST
 
 
 def _so_dig(s):
@@ -132,6 +156,7 @@ def analisar_texto(texto, xmls=None):
         linhas = linhas[:fim + 1]
     cab, part, docs, e110, p200, ind_ativ, natz = _estrutura(linhas)
     itens, fora_ind, sem_xml, st_sem_xml, sem_ret = [], 0, 0, 0, []
+    vinho_st, vinho_sem_xml = [], 0
     for k, d in enumerate(docs):
         if d['oper'] != '0' or d['sit'] in CANC:
             continue
@@ -147,6 +172,27 @@ def analisar_texto(texto, xmls=None):
             base = {'doc': k, 'id': f"{k}:{c['num']}", 'num': d['num'], 'serie': d['serie'], 'forn': forn, 'data': d['dt'],
                     'item': c['num'], 'cod': c['item'], 'descr': prod.get('descr') or c['descr'], 'ncm': prod.get('ncm', ''),
                     'cfop_de': cf, 'cst_de': cst, 'valor': round(c['vl'], 2), 'icms': round(c['icms'], 2)}
+            # 3) vinho fora da ST desde 1º/09/2026 lançado como ST — o XML decide
+            if (cf[1:] in VINHO_CFOP and (cf[1:] in ('403', '401') or cst[-2:] in CST_ST)
+                    and _dt8(d['dt']) >= VINHO_DESDE
+                    and eh_vinho(prod.get('ncm') or (it or {}).get('ncm'), prod.get('cest') or (it or {}).get('cest'))):
+                if it is None:
+                    vinho_sem_xml += 1
+                    continue
+                cx = it.get('cst') or it.get('csosn') or ''
+                if _xml_st(it):
+                    vinho_st.append({**base, 'motivo': f"vinho saiu da ST em 1º/09/2026, mas o XML traz ST retida pelo fornecedor (CST {cx}"
+                                     + (f", ICMS-ST R$ {it['vicmsst']:.2f}".replace('.', ',') if it.get('vicmsst') else '') + ')'})
+                    continue
+                orig = (it.get('orig') or cst[:1] or '0')[:1]
+                sn = not it.get('cst')
+                bc, al, ic = (0.0, 0.0, 0.0) if sn else (round(it.get('vbc') or 0, 2), round(it.get('picms') or 0, 2), round(it.get('vicms') or 0, 2))
+                itens.append({**base, 'regra': 'vinho', 'cfop_para': cf[:1] + VINHO_CFOP[cf[1:]], 'cst_para': orig + ('90' if sn else it['cst']),
+                              'bc_xml': bc, 'aliq_xml': al, 'icms_xml': ic, 'simples': sn,
+                              'motivo': 'vinho saiu da ST de RO em 1º/09/2026 (Dec. 31.963/26) e o XML traz o item tributado, sem ST '
+                                        + (f"(CSOSN {cx}: fornecedor do Simples — o crédito permitido entra pela etapa do Simples)" if sn
+                                           else f"(CST {cx}, ICMS R$ {ic:.2f})".replace('.', ','))})
+                continue
             # 1) produto da ST lançado como tributado (revenda / insumo)
             if cf[1:] in NOVO_ST and cst[-2:] in TRIBUTADO:
                 r, mot = produto_st(prod.get('ncm') or (it or {}).get('ncm'), prod.get('cest') or (it or {}).get('cest'))
@@ -189,10 +235,13 @@ def analisar_texto(texto, xmls=None):
             'resumo': {'itens': len(itens), 'notas': len(notas), 'valor': round(sum(i['valor'] for i in itens), 2),
                        'st': sum(1 for i in itens if i['regra'] == 'st'), 'cst': sum(1 for i in itens if i['regra'] == 'cst'),
                        'trib': sum(1 for i in itens if i['regra'] == 'trib'),
+                       'vinho': sum(1 for i in itens if i['regra'] == 'vinho'),
+                       'credito_vinho': round(sum(i['icms_xml'] - i['icms'] for i in itens if i['regra'] == 'vinho'), 2),
+                       'vinho_st_xml': len(vinho_st), 'vinho_sem_xml': vinho_sem_xml,
                        'credito': round(sum(i['icms'] for i in itens if i['regra'] in ('st', 'cst')), 2),
                        'fora_industria': fora_ind, 'sem_xml': sem_xml, 'st_sem_xml': st_sem_xml,
                        'sem_retencao': len(sem_ret), 'sem_retencao_icms': round(sum(x['icms'] for x in sem_ret), 2)},
-            'sem_retencao': sem_ret}
+            'sem_retencao': sem_ret, 'vinho_st': vinho_st}
 
 
 def aplicar_texto(texto, ids, xmls=None, e116=None):
@@ -211,9 +260,9 @@ def aplicar_texto(texto, ids, xmls=None, e116=None):
         if it['id'] in sel:
             por_doc.setdefault(it['doc'], {})[it['item']] = it
     cab, part, docs, e110, _, _, _ = _estrutura(linhas)
-    res = {'itens': 0, 'notas': 0, 'credito_retirado': 0.0, 'st': 0, 'cst': 0, 'trib': 0, 'avisos': [], 'e110_antes': None, 'e110_depois': None, 'e116': ''}
+    res = {'itens': 0, 'notas': 0, 'credito_retirado': 0.0, 'credito_incluido': 0.0, 'st': 0, 'cst': 0, 'trib': 0, 'vinho': 0, 'avisos': [], 'e110_antes': None, 'e110_depois': None, 'e116': ''}
     remover, insercoes = set(), {}
-    d06 = Decimal('0')
+    d06 = d_ret = d_inc = Decimal('0')
     for k, escolha in por_doc.items():
         d = docs[k]
         mud = []
@@ -222,9 +271,12 @@ def aplicar_texto(texto, ids, xmls=None, e116=None):
             if not it:
                 continue
             zera = it['regra'] in ('st', 'cst')
+            if it['regra'] == 'vinho':
+                bc, al, ic = it['bc_xml'], it['aliq_xml'], it['icms_xml']
+            else:
+                bc, al, ic = (0.0, 0.0, 0.0) if zera else (c['bc'], c['aliq'], c['icms'])
             mud.append({'i': c['i'], 'old': c, 'txt': linhas[c['i']], 'novo': {'cst': it['cst_para'], 'cfop': it['cfop_para'],
-                                                        'bc': 0.0 if zera else c['bc'], 'aliq': 0.0 if zera else c['aliq'],
-                                                        'icms': 0.0 if zera else c['icms']}})
+                                                        'bc': bc, 'aliq': al, 'icms': ic}})
             res[it['regra']] += 1
         if not mud:
             continue
@@ -247,8 +299,14 @@ def aplicar_texto(texto, ids, xmls=None, e116=None):
             linhas[d['i']] = '|'.join(c)
         res['itens'] += len(mud)
         res['notas'] += 1
-        d06 -= max(Decimal('0'), antes_icms - icms_t)
-    res['credito_retirado'] = float(-d06)
+        dif = Decimal(str(icms_t)) - antes_icms
+        if dif < 0:
+            d_ret += -dif
+        else:
+            d_inc += dif
+        d06 += dif
+    res['credito_retirado'] = float(d_ret)
+    res['credito_incluido'] = float(d_inc)
     deltas = {6: float(d06)} if abs(d06) >= Decimal('0.005') else {}
     novas_e116, erro = dr.aplica_apuracao(linhas, e110, deltas, {'e116': e116 or {}}, cab, remover, res)
     if erro:
