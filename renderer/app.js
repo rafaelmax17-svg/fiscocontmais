@@ -4218,7 +4218,10 @@ function catalogoModulos() {
   return [...document.querySelectorAll('.nav .nav-item[data-view]')].map((b) => ({
     view: b.dataset.view, grupo: b.dataset.group, grupoNome: nomeGrupo[b.dataset.group] || b.dataset.group,
     nome: (b.querySelector('span') || b).textContent.trim(), soLiberado: b.hasAttribute('data-liberar'),
-  }));
+  })).concat([
+    // permissões de ação dentro de um módulo (não são itens do menu)
+    { view: 'fiscal-inut-enviar', grupo: 'fiscal', grupoNome: 'Fiscal', nome: 'Inutilizadas × Domínio · inutilizar números na SEFAZ', soLiberado: true },
+  ]);
 }
 function modulosPadrao(perfil) {
   // módulos com data-liberar (ex.: Levantamento Contador) ficam fora do padrão: só com o Admin marcando em Usuários › Módulos
@@ -6785,12 +6788,14 @@ function inutInit() {
   const conferir = async (msg) => {
     overlay(true, msg || 'Conferindo a numeração…');
     try {
-      const r = await fis.inutConferir({ dominio: INUT.dominio, portal: INUT.portal, speds: INUT.speds });
+      const r = await fis.inutConferir({ dominio: INUT.dominio, portal: INUT.portal, speds: INUT.speds, anos: [$('#inutAno').value] });
       overlay(false);
       if (!r || r.error) { toast((r && r.error) || 'Falha na conferência.', true); return null; }
       INUT.cnpj = r.res.cnpj || ''; INUT.empresa = r.res.empresa || '';
       $('#inutVazio').hidden = true;
-      const fr = $('#inutFrame'); fr.hidden = false; fr.srcdoc = r.html;
+      const fr = $('#inutFrame'); fr.hidden = false;
+      fr.onload = () => { try { fr.contentWindow.postMessage({ fc: 'pode', v: !!(window._podeModulo && window._podeModulo('fiscal-inut-enviar')) }, '*'); } catch (_) {} };
+      fr.srcdoc = r.html;
       $('#btnInutXlsx').disabled = false;
       mostraSel();
       return r.res;
@@ -6838,6 +6843,53 @@ function inutInit() {
       toast(`${s.escriturada || 0} emitida(s) no SPED (falta lançar) · ${(s.cancelada || 0) + (s.denegada || 0)} cancelada(s)/denegada(s) · ${s.sem_registro || 0} sem registro.`);
     }
   });
+  // botões da tabela (dentro do quadro): copiar a chave e inutilizar na SEFAZ
+  window.addEventListener('message', (ev) => {
+    const fr = $('#inutFrame');
+    if (!fr || ev.source !== fr.contentWindow) return;
+    const d = ev.data || {};
+    if (d.fc === 'copiar' && d.texto) { navigator.clipboard.writeText(String(d.texto)).then(() => toast('Chave copiada.')); return; }
+    if (d.fc === 'inutilizar' && d.f) inutConfirmar(d.f);
+  });
+  const inutConfirmar = (f) => {
+    if (!(window._podeModulo && window._podeModulo('fiscal-inut-enviar'))) { toast('Inutilizar na SEFAZ só com liberação do Admin (Usuários › Módulos).', true); return; }
+    const doc = f.modelo === '65' ? 'NFC-e' : 'NF-e';
+    const faixa = f.ini === f.fim ? `número ${f.ini}` : `números ${f.ini} a ${f.fim}`;
+    const mesBr = f.mes ? `${f.mes.slice(5, 7)}/${f.mes.slice(0, 4)}` : '';
+    const [a, m] = (f.mes || '').split('-').map(Number);
+    const lim = a ? new Date(m === 12 ? a + 1 : a, m === 12 ? 0 : m, 10) : null;
+    const limBr = lim ? lim.toLocaleDateString('pt-BR') : '';
+    const md = usrModal(`
+      <div class="dif-k" style="color:#b42318">Inutilizar na SEFAZ</div>
+      <h3 style="margin:6px 0 2px">${esc(doc)} série ${esc(f.serie)} · ${esc(faixa)}</h3>
+      <div class="dif-sub">${esc(INUT.empresa)} · CNPJ ${esc(INUT.cnpj)} · mês da quebra ${esc(mesBr)} · assinado com o certificado da empresa</div>
+      <label style="display:block;font-size:12px;color:#7a83a6;margin-top:12px">Justificativa (mínimo 15 caracteres)</label>
+      <input id="inzJust" value="Quebra de sequencia" maxlength="255" style="width:100%;border:1px solid #d8dcea;border-radius:10px;padding:9px 11px;font-size:13px;margin-top:4px">
+      <div style="background:#fff7e6;color:#7a4a00;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.55;margin-top:12px">
+        <b>Não tem volta:</b> depois de inutilizados, esses números não podem mais ser usados.<br>
+        Confira com o cliente se não há nota emitida em contingência ainda não transmitida.<br>
+        Prazo: até ${esc(limBr)} (dia 10 do mês seguinte à quebra) — ${f.prazo === 'fora' ? '<b>este pedido está FORA do prazo</b>' : 'dentro do prazo'}.</div>
+      <div id="inzMsg" style="font-size:12.5px;margin-top:10px"></div>
+      <div class="dif-acts" style="justify-content:flex-end">
+        <button class="act inv-export" id="inzCancelar">Cancelar</button>
+        <button class="act inv-export" id="inzEnviar" style="background:#b42318;color:#fff;border-color:transparent">Confirmar e enviar à SEFAZ</button>
+      </div>`);
+    $('#inzCancelar').addEventListener('click', () => { md.hidden = true; });
+    $('#inzEnviar').addEventListener('click', async () => {
+      const just = $('#inzJust').value.trim();
+      if (just.length < 15) { $('#inzMsg').innerHTML = '<span style="color:#b42318">A justificativa precisa ter pelo menos 15 caracteres.</span>'; return; }
+      $('#inzEnviar').disabled = true; $('#inzCancelar').disabled = true;
+      $('#inzMsg').textContent = 'Enviando à SEFAZ…';
+      let r;
+      try { r = await fis.inutEnviar({ modelo: f.modelo, serie: f.serie, ini: f.ini, fim: f.fim, just }); } catch (e) { r = { error: e.message }; }
+      $('#inzEnviar').disabled = false; $('#inzCancelar').disabled = false;
+      if (!r || r.error) { $('#inzMsg').innerHTML = `<span style="color:#b42318">${esc((r && r.error) || 'Falha ao enviar.')}</span>`; return; }
+      if (r.rejeitado) { $('#inzMsg').innerHTML = `<span style="color:#b42318"><b>A SEFAZ não inutilizou${r.cstat ? ` (${esc(r.cstat)})` : ''}:</b> ${esc(r.motivo)}</span>`; $('#inzEnviar').hidden = true; $('#inzCancelar').textContent = 'Fechar'; return; }
+      md.hidden = true;
+      toast(`${doc} série ${f.serie}, ${faixa}: inutilizado(s). Protocolo ${r.protocolo}${r.pastaCliente ? ' · comprovante salvo na pasta da empresa' : ''}.`);
+      await conferir('Atualizando a conferência…');
+    });
+  };
   $('#btnInutXlsx').addEventListener('click', async () => {
     overlay(true, 'Montando o Excel…');
     const r = await fis.inutExportar();

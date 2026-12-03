@@ -3668,7 +3668,41 @@ ipcMain.handle('fiscal:inutPortal', async (_evt, { cnpj, ano, fonte }) => {
     }, 1500);
   });
 });
-ipcMain.handle('fiscal:inutConferir', async (_evt, { dominio, portal, speds }) => {
+// Saídas da SEFIN-RO já baixadas nas Baixas DF-e (DFe-Download): pasta de trabalho deste computador (estado do download) e
+// zips da pasta do cliente ("NFe Saidas MMAAAA - XML.zip" / "NFC-e Saidas …"), só dos anos pedidos. completo = mês inteiro baixado.
+function _inutSaidas(cnpj, nome, anos) {
+  const out = [];
+  const anosOk = new Set((anos || []).map(String).filter((a) => /^\d{4}$/.test(a)));
+  const ro = (dfeSefin.lerEstado() || {})[cnpj] || {};
+  for (const [comp, est] of Object.entries(ro)) {
+    if (!/^\d{4}-\d{2}$/.test(comp) || (anosOk.size && !anosOk.has(comp.slice(0, 4)))) continue;
+    for (const [tipo, mod] of [['nfe', '55'], ['nfce', '65']]) {
+      const t = (est || {})[tipo];
+      if (t && t.pasta && fs.existsSync(t.pasta)) out.push({ mod, comp, completo: t.status === 'baixado', caminhos: [t.pasta] });
+    }
+  }
+  const cli = _cliDe({ nome, cnpj });
+  if (cli) {
+    for (const a of anosOk) {
+      for (let m = 1; m <= 12; m++) {
+        const mm = String(m).padStart(2, '0');
+        let d = null;
+        try { d = pastaCliente.pastaMes(cli.dir, a, mm, false); } catch (_) { d = null; }
+        if (!d || !fs.existsSync(d)) continue;
+        for (const [rot, mod] of [['NFe Saidas', '55'], ['NFC-e Saidas', '65']]) {
+          const z = path.join(d, `${rot} ${mm}${a} - XML.zip`);
+          if (fs.existsSync(z)) out.push({ mod, comp: `${a}-${mm}`, completo: true, caminhos: [z] });
+        }
+      }
+    }
+  }
+  return out;
+}
+// Inutilizações feitas pelo FiscoCont+ neste computador (protocolo da SEFAZ), por CNPJ
+const _inutLogPath = () => path.join(app.getPath('userData'), 'inutilizacoes.json');
+const _inutLog = () => { try { return JSON.parse(fs.readFileSync(_inutLogPath(), 'utf-8')); } catch (_) { return {}; } };
+const _inutCnpjDe = new Map();   // relatório do Domínio → CNPJ (as saídas da SEFIN são procuradas pelo CNPJ)
+ipcMain.handle('fiscal:inutConferir', async (_evt, { dominio, portal, speds, anos }) => {
   if (!dominio) return { error: 'Selecione o relatório "Notas não lançadas" do Domínio.' };
   const stamp = Date.now();
   const jsonOut = path.join(os.tmpdir(), `fc_inut_${stamp}.json`);
@@ -3680,16 +3714,75 @@ ipcMain.handle('fiscal:inutConferir', async (_evt, { dominio, portal, speds }) =
     args.push('--portal', pj);
   }
   if (Array.isArray(speds) && speds.length) args.push('--sped', ...speds);
+  const comSaidas = (cnpj, nome) => {
+    const a = [...args];
+    const anosS = [...new Set([...(anos || []), ...((portal && portal.anos) || [])].map(String))];
+    const sai = _inutSaidas(cnpj, nome, anosS.length ? anosS : [String(new Date().getFullYear())]);
+    if (sai.length) { const sj = path.join(os.tmpdir(), `fc_inut_sai_${stamp}.json`); fs.writeFileSync(sj, JSON.stringify(sai), 'utf-8'); a.push('--saidas', sj); }
+    const feitas = _inutLog()[cnpj] || [];
+    if (feitas.length) { const fj = path.join(os.tmpdir(), `fc_inut_feitas_${stamp}.json`); fs.writeFileSync(fj, JSON.stringify(feitas), 'utf-8'); a.push('--feitas', fj); }
+    return a;
+  };
   try {
-    await runFiscal([...args, '--json', jsonOut, '--html', htmlOut], jsonOut);
-    const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+    let run = _inutCnpjDe.has(dominio) ? comSaidas(_inutCnpjDe.get(dominio).cnpj, _inutCnpjDe.get(dominio).nome) : args;
+    await runFiscal([...run, '--json', jsonOut, '--html', htmlOut], jsonOut);
+    let res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
     if (res.erro) return { error: res.erro };
+    if (!_inutCnpjDe.has(dominio) && res.cnpj) {          // 1ª leitura do relatório: agora que o CNPJ é conhecido, inclui as saídas
+      _inutCnpjDe.set(dominio, { cnpj: res.cnpj, nome: res.empresa });
+      const run2 = comSaidas(res.cnpj, res.empresa);
+      if (run2.length > args.length) {
+        run = run2;
+        await runFiscal([...run, '--json', jsonOut, '--html', htmlOut], jsonOut);
+        res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+        if (res.erro) return { error: res.erro };
+      }
+    }
+    args.splice(0, args.length, ...run);
     const html = fs.readFileSync(htmlOut, 'utf-8');
     if (_inutUltimo && _inutUltimo.html && _inutUltimo.html !== htmlOut) fs.unlink(_inutUltimo.html, () => {});
-    _inutUltimo = { args, html: htmlOut, nome: res.empresa || res.cnpj || '' };
+    _inutUltimo = { args, html: htmlOut, nome: res.empresa || res.cnpj || '', res };
     return { ok: true, res, html };
   } catch (e) { return { error: String(e.message || e) }; }
 });
+// Inutilizar na SEFAZ (só quem o Admin liberar: fiscal-inut-enviar). Só a faixa que a última conferência liberou (sem registro
+// no portal, nas saídas da SEFIN do mês e no SPED). Assinado com o e-CNPJ da própria empresa (cadastrado nas Baixas DF-e).
+const _inutEnvMod = _mod('fiscal-inut-enviar');
+ipcMain.handle('fiscal:inutEnviar', (_evt, o) => _inutEnvMod(async () => {
+  const u = _inutUltimo;
+  if (!u || !u.res) return { error: 'Faça a conferência primeiro.' };
+  const modelo = String((o || {}).modelo || ''), serie = parseInt((o || {}).serie, 10), ini = parseInt((o || {}).ini, 10), fim = parseInt((o || {}).fim, 10);
+  const fx = (u.res.inutilizaveis || []).find((f) => f.modelo === modelo && +f.serie === serie && ini >= f.ini && fim <= f.fim && ini <= fim);
+  if (!fx) return { error: 'Essa faixa não está liberada para inutilizar na última conferência. Confira de novo.' };
+  const cnpj = u.res.cnpj;
+  const emp = (_lerIndiceCert().empresas || []).find((e) => e.cnpj === cnpj && (e.tipo || 'matriz') !== 'procuracao');
+  if (!emp) return { error: `O certificado da empresa (CNPJ ${cnpj}) não está cadastrado nas Baixas DF-e. Cadastre o e-CNPJ da empresa para inutilizar.` };
+  const cred = _certDaEmpresa(emp);
+  if (cred.error) return cred;
+  const ano = fx.mes.slice(0, 4), mes = fx.mes.slice(5, 7);
+  const just = String((o || {}).just || 'Quebra de sequencia').trim();
+  const tag = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const ent = path.join(os.tmpdir(), `fc_inz_${tag}.json`), out = path.join(os.tmpdir(), `fc_inz_out_${tag}.json`);
+  fs.writeFileSync(ent, JSON.stringify({ cnpj, mod: modelo, serie, ini, fim, ano, just, cuf: '11' }));
+  try { await runFiscal(['inutilizar-nfe', cred.pfxPath, '--senha', cred.senha, '--entrada', ent, '--json', out], out); } finally { fs.unlink(ent, () => {}); }
+  const r = JSON.parse(fs.readFileSync(out, 'utf-8')); fs.unlink(out, () => {});
+  if (!r.ok) return { rejeitado: true, cstat: r.cstat || '', motivo: r.erro || r.motivo || 'A SEFAZ não aceitou o pedido.' };
+  // comprovante (pedido + resposta) junto com a empresa
+  const doc = modelo === '65' ? 'NFC-e' : 'NF-e';
+  const nomeArq = `Inutilizacao ${doc} serie ${serie} n ${ini}${fim !== ini ? ` a ${fim}` : ''} - protocolo ${r.protocolo}.xml`;
+  const cli = _cliDe({ nome: u.res.empresa, cnpj });
+  let dir = null;
+  try { dir = cli ? pastaCliente.pastaMes(cli.dir, ano, mes, true) : null; } catch (_) { dir = null; }
+  if (!dir) { dir = path.join(app.getPath('userData'), 'Inutilizações', _dfeNomePasta(u.res.empresa || cnpj)); fs.mkdirSync(dir, { recursive: true }); }
+  const arquivo = path.join(dir, nomeArq);
+  try { if (r.proc) fs.writeFileSync(arquivo, r.proc, 'utf-8'); } catch (_) {}
+  const quem = ((auth.sessao && auth.sessao()) || {}).nome || '';
+  const dataBr = (r.data || '').slice(0, 10).split('-').reverse().join('/') + (r.data ? ` ${r.data.slice(11, 16)}` : '');
+  const log = _inutLog();
+  (log[cnpj] = log[cnpj] || []).push({ modelo, serie, ini, fim, protocolo: r.protocolo, data: dataBr, quem, quando: new Date().toISOString(), arquivo });
+  try { fs.writeFileSync(_inutLogPath(), JSON.stringify(log, null, 1)); } catch (_) {}
+  return { protocolo: r.protocolo, data: dataBr, arquivo, pastaCliente: !!cli };
+}));
 ipcMain.handle('fiscal:inutExportar', async () => {
   if (!_inutUltimo) return { error: 'Faça a conferência primeiro.' };
   const base = `Inutilizadas-Dominio-${String(_inutUltimo.nome || '').replace(/[^\w-]+/g, '_')}`.replace(/_+$/, '');

@@ -309,6 +309,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
     inutPortal: (params) => ipcRenderer.invoke('fiscal:inutPortal', params),
     inutConferir: (params) => ipcRenderer.invoke('fiscal:inutConferir', params),
     inutExportar: () => ipcRenderer.invoke('fiscal:inutExportar'),
+    inutEnviar: (o) => ipcRenderer.invoke('fiscal:inutEnviar', o),
     dashboard: (spedPath) => ipcRenderer.invoke('fiscal:dashboard', spedPath),
     documentos: (spedPath) => ipcRenderer.invoke('fiscal:documentos', spedPath),
     conferencia: (spedPath, xmlsPath) => ipcRenderer.invoke('fiscal:conferencia', { spedPath, xmlsPath }),
