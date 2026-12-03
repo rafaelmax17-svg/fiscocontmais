@@ -2196,6 +2196,10 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
         if (l.itens) return `<tr><td></td><td colspan="5"><table class="td-sub"><tr><th>Item</th><th>Produto</th><th style="text-align:right">Valor</th><th style="text-align:right">Desc. SPED</th><th style="text-align:right">Desc. XML</th><th style="text-align:right">Desc. novo</th><th>De onde vem</th></tr>
           ${l.itens.map((i) => `<tr><td>${esc(i.num)}</td><td>${esc(i.descr || i.cod)}</td><td style="text-align:right">${fmR(i.vl_item)}</td><td style="text-align:right">${fmR(i.antes)}</td><td style="text-align:right">${i.xml == null ? '—' : fmR(i.xml)}</td><td style="text-align:right"><b>${fmR(i.novo)}</b></td><td>${esc(i.origem)}</td></tr>`).join('')}</table></td></tr>`;
         const its = (l.extra || {}).itens || [];
+        if (its.some((i) => i.cst !== undefined)) {        // com CST e ICMS de cada produto (CST × CFOP × ICMS)
+          return `<tr><td></td><td colspan="5"><table class="td-sub"><tr><th>Código</th><th>Produto</th><th>NCM</th><th>CST</th><th>CFOP</th><th style="text-align:right">Valor</th><th style="text-align:right">Base ICMS</th><th style="text-align:right">Alíq.</th><th style="text-align:right">ICMS destacado</th><th>Fonte</th></tr>
+          ${its.map((i) => `<tr><td>${esc(i.cod)}</td><td>${esc(i.descr)}</td><td>${esc(i.ncm || '')}</td><td><b>${esc(i.cst || '')}</b></td><td>${esc(i.cfop || '')}</td><td style="text-align:right">${fmR(i.valor)}</td><td style="text-align:right">${fmR(i.bc || 0)}</td><td style="text-align:right">${(i.aliq || 0).toLocaleString('pt-BR')}%</td><td style="text-align:right${(i.icms || 0) > 0 ? ';color:#b42318;font-weight:700' : ''}">${fmR(i.icms || 0)}</td><td>${esc(i.origem || '')}</td></tr>`).join('')}</table></td></tr>`;
+        }
         return `<tr><td></td><td colspan="5"><table class="td-sub"><tr><th>Código</th><th>Produto</th><th>CFOP</th><th style="text-align:right">Valor</th></tr>
           ${its.map((i) => `<tr><td>${esc(i.cod)}</td><td>${esc(i.descr)}</td><td>${esc(i.cfop || '')}</td><td style="text-align:right">${fmR(i.valor)}</td></tr>`).join('') || '<tr><td colspan="4">Sem itens.</td></tr>'}</table></td></tr>`;
       };
@@ -2209,17 +2213,19 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
           <td><b>${esc(linhasVal ? l.txt : l.nota)}</b>${l.det ? `<span class="ac7-mi">${esc(l.det)}</span>` : ''}</td>
           <td style="text-align:right">${linhasVal ? l.qtd : (l.valor == null ? '—' : fmR(l.valor))}</td>
           <td>${l.confianca ? `<span class="ac7-cf ${l.confianca === 'alta' ? 'k-ok' : 'k-warn'}">${l.confianca === 'alta' ? 'Alta' : 'Média'}</span>` : (l.origem ? `<span class="ac7-cf ${l.origem === 'item do XML' ? 'k-ok' : 'k-warn'}">${esc(l.origem)}</span>` : '')}</td>
-          <td>${sel(l)}</td><td>${temItens(l) ? `<a class="td-lk" data-li="${esc(k)}">${TD.lAberta.has(k) ? (l.nfs ? 'fechar notas' : 'fechar itens') : (l.nfs ? 'ver notas' : 'ver itens')}</a>` : ''}</td></tr>${itens(l)}`; }).join('')}
+          <td>${sel(l)}</td><td>${temItens(l) ? `<a class="td-lk" data-li="${esc(k)}" style="white-space:nowrap">${l.nfs ? (TD.lAberta.has(k) ? 'fechar notas' : 'ver notas') : `${TD.lAberta.has(k) ? '▾' : '▸'} ${((l.extra || {}).itens || []).some((i) => i.cst !== undefined) ? 'produtos' : 'itens'} (${(l.itens || (l.extra || {}).itens || []).length})`}</a>` : ''}</td></tr>${itens(l)}`; }).join('')}
         </tbody></table>${L.length > lim ? `<button class="act inv-export td-mais" data-g="${esc(g.id)}">Mostrar mais (${L.length - lim})</button>` : ''}</div>`;
     }
     // relatório de uma conferência: cada linha com a nota, o detalhe e os produtos (itens do SPED ou do XML)
-    function tdRelatorioHtml(et) {
+    function tdRelatorioHtml(et, pdf) {
       const an = TD.an;
       const brl = (v) => (v == null || v === '' ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
       const prods = (l) => {
         const its = (l.itens && l.itens.length ? l.itens : ((l.extra || {}).itens || []));
         if (!its.length) return '';
-        return `<table class="it"><tr><th>Código</th><th>Produto</th><th>NCM</th><th>CFOP</th><th class="v">Valor</th></tr>${its.map((i) => `<tr><td>${esc(i.cod || i.num || '')}</td><td>${esc(i.descr || i.xprod || '')}</td><td>${esc(i.ncm || '')}</td><td>${esc(i.cfop || '')}</td><td class="v">${brl(i.valor != null ? i.valor : i.vl_item)}</td></tr>`).join('')}</table>`;
+        const ic = its.some((i) => i.cst !== undefined);
+        const tab = `<table class="it"><tr><th>Código</th><th>Produto</th><th>NCM</th>${ic ? '<th>CST</th>' : ''}<th>CFOP</th><th class="v">Valor</th>${ic ? '<th class="v">Base ICMS</th><th class="v">Alíq.</th><th class="v">ICMS destacado</th>' : ''}</tr>${its.map((i) => `<tr><td>${esc(i.cod || i.num || '')}</td><td>${esc(i.descr || i.xprod || '')}</td><td>${esc(i.ncm || '')}</td>${ic ? `<td><b>${esc(i.cst || '')}</b></td>` : ''}<td>${esc(i.cfop || '')}</td><td class="v">${brl(i.valor != null ? i.valor : i.vl_item)}</td>${ic ? `<td class="v">${brl(i.bc || 0)}</td><td class="v">${(i.aliq || 0).toLocaleString('pt-BR')}%</td><td class="v"${(i.icms || 0) > 0 ? ' style="color:#b42318;font-weight:700"' : ''}>${brl(i.icms || 0)}</td>` : ''}</tr>`).join('')}</table>`;
+        return `<details${pdf ? ' open' : ''}><summary>${its.length} produto(s)</summary>${tab}</details>`;
       };
       const tot = et.grupos.reduce((a, g) => a + (g.linhas || []).length, 0);
       return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(et.titulo)}</title><style>
@@ -2228,7 +2234,7 @@ h1{font-size:19px;margin:0}.s{color:#6b7280;font-size:12px;margin:3px 0 14px}.k{
 h2{font-size:14px;margin:18px 0 4px}.sg{color:#6b7280;font-size:11.5px;margin-bottom:6px}
 table{width:100%;border-collapse:collapse}th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;background:#f3f4f8;padding:6px 8px}
 td{padding:6px 8px;border-top:1px solid #eef0f5;vertical-align:top}.v{text-align:right;white-space:nowrap}.d{color:#4b5563}
-.it{margin:4px 0 2px;font-size:11px}.it th{background:#fafbfd}tr.n{page-break-inside:avoid}
+summary{cursor:pointer;color:#3d55c4;font-weight:600;margin-top:4px}.it{margin:4px 0 2px;font-size:11px}.it th{background:#fafbfd}tr.n{page-break-inside:avoid}
 </style></head><body>
 <h1>${esc(et.titulo)}</h1><div class="s">${esc(an.empresa.nome || an.arquivo || '')}${an.empresa.cnpj ? ` · CNPJ ${esc(an.empresa.cnpj)}` : ''}${an.empresa.dt_ini ? ` · período ${esc(String(an.empresa.dt_ini).replace(/^(\d{2})(\d{2})(\d{4})$/, '$1/$2/$3'))} a ${esc(String(an.empresa.dt_fin || '').replace(/^(\d{2})(\d{2})(\d{4})$/, '$1/$2/$3'))}` : ''} · gerado em ${new Date().toLocaleString('pt-BR')}</div>
 <div class="k"><div><b>${tot}</b>linha(s)</div>${et.valor ? `<div><b>${esc(et.valor)}</b>valor</div>` : ''}</div>
@@ -2280,7 +2286,7 @@ ${(g.linhas || []).map((l) => `<tr class="n"><td><b>${esc(l.nota || l.txt || '')
       box.querySelectorAll('[data-rel]').forEach((b) => b.addEventListener('click', async () => {
         const et = TD.an.etapas.find((x) => x.key === b.dataset.ek);
         if (!et) return;
-        const r = await window.fiscocont.admin.tudoRelatorio({ html: tdRelatorioHtml(et), nome: `${et.titulo} - ${TD.an.empresa.nome || TD.an.arquivo || ''}`, formato: b.dataset.rel });
+        const r = await window.fiscocont.admin.tudoRelatorio({ html: tdRelatorioHtml(et, b.dataset.rel === 'pdf'), nome: `${et.titulo} - ${TD.an.empresa.nome || TD.an.arquivo || ''}`, formato: b.dataset.rel });
         if (!r || r.cancelado) return;
         if (r.error) toast(r.error, true); else toast(b.dataset.rel === 'pdf' ? 'PDF salvo.' : 'HTML salvo.');
       }));

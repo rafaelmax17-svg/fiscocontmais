@@ -57,8 +57,8 @@ def _itens_combo(linhas, filhos, cst, cfop, p200, x):
     for j in filhos:
         g = linhas[j].split('|')
         if g[1] == 'C170' and len(g) > 11 and g[10].strip() == cst and g[11].strip() == cfop:
-            out.append({'cod': g[3], 'descr': p200.get(g[3], '') or (g[4] if len(g) > 4 else ''), 'cfop': cfop,
-                        'valor': round(_n(g[7]) - _n(g[8]), 2), 'origem': 'SPED'})
+            out.append({'cod': g[3], 'descr': p200.get(g[3], '') or (g[4] if len(g) > 4 else ''), 'cfop': cfop, 'cst': g[10].strip(),
+                        'valor': round(_n(g[7]) - _n(g[8]), 2), 'bc': _n(g[13]), 'aliq': _n(g[14]), 'icms': _n(g[15]), 'origem': 'SPED'})
     if out or not x:
         return out
     its = x.get('itens') or []
@@ -67,7 +67,8 @@ def _itens_combo(linhas, filhos, cst, cfop, p200, x):
         ok = [i for i in its if i.get('cfop') == cfop and (i.get('cst') or i.get('csosn') or '')[-2:] == cst[-2:]] or \
              [i for i in its if i.get('cfop') == cfop]
     return [{'cod': i.get('cprod', ''), 'descr': i.get('xprod', ''), 'cfop': cfop, 'valor': round(i.get('valor_merc') or 0, 2),
-             'ncm': i.get('ncm', ''), 'origem': 'XML'} for i in ok]
+             'ncm': i.get('ncm', ''), 'cst': i.get('csosn') or ((i.get('orig') or '') + (i.get('cst') or '')),
+             'bc': i.get('vbc') or 0.0, 'aliq': i.get('picms') or 0.0, 'icms': i.get('vicms') or 0.0, 'origem': 'XML'} for i in ok]
 
 
 def analisar_texto(texto, xmls=None):
@@ -187,8 +188,9 @@ def etapa(texto, xmls=None):
         nf = ('NFC-e ' if x['mod'] == '65' else 'NF-e ' if x['mod'] == '55' else f"mod {x['mod']} ") + (x['num'].lstrip('0') or '0')
         its = x['itens']
         if its:
-            nomes = [i['descr'] or i['cod'] for i in its]
-            prod = ' · produto(s): ' + ', '.join(nomes[:3]) + (f' e mais {len(nomes) - 3}' if len(nomes) > 3 else '')
+            # os produtos ficam na lista que abre na setinha; aqui só a quantidade e o ICMS que a nota destacou
+            dest = sum(i.get('icms') or 0 for i in its if i.get('origem') == 'XML')
+            prod = f' · {len(its)} produto(s)' + (f' · ICMS destacado no XML R$ {_fm(dest)} (não está no SPED)' if dest > 0.004 and x['icms'] == 0 else '')
         elif x['mod'] == '65' or not x['tem_xml']:
             prod = ' · produtos: anexe os XMLs das notas para ver' if not x['tem_xml'] else ''
         else:
