@@ -570,6 +570,7 @@ function switchView(name) {
   if (name === 'fiscal-dare') { $('#view-fiscal-dare').hidden = false; $('#empty').hidden = true; if (window._dareEntrar) window._dareEntrar(); return; }
   if (name === 'admin-planilhas') { $('#view-admin-planilhas').hidden = false; $('#empty').hidden = true; if (window._planEntrar) window._planEntrar(); return; }
   if (name === 'fiscal-contador') { $('#view-fiscal-contador').hidden = false; $('#empty').hidden = true; if (window._ctEntrar) window._ctEntrar(); return; }
+  if (name === 'fiscal-benef') { $('#view-fiscal-benef').hidden = false; $('#empty').hidden = true; if (window._bfEntrar) window._bfEntrar(); return; }
   if (name === 'fiscal-xmlcorr') { $('#view-fiscal-xmlcorr').hidden = false; $('#empty').hidden = true; if (window._xcEntrar) window._xcEntrar(); return; }
   if (name === 'fiscal-guias') { $('#view-fiscal-guias').hidden = false; $('#empty').hidden = true; if (window._guiasEntrar) window._guiasEntrar(); return; }
   if (name === 'fiscal-itens') { $('#view-fiscal-itens').hidden = false; $('#empty').hidden = true; if (window._itensEntrar) window._itensEntrar(); return; }
@@ -6241,7 +6242,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   // Selos com data fixa de validade (7 dias a partir do lançamento): EFD-Contribuições (07/10/2026)
   // e Manual do Fiscal (26/10/2026, selo "NOVIDADE" em destaque).
-  [['#efdNewBadge', '2026-10-14T23:59:59'], ['#manualNewBadge', '2026-11-02T23:59:59'], ['#atribNewBadge', '2026-11-06T23:59:59'], ['#integraNewBadge', '2026-11-12T23:59:59'], ['#fiscNewBadge', '2026-11-16T23:59:59'], ['#dareNewBadge', '2026-11-16T23:59:59'], ['#inutNewBadge', '2026-11-23T23:59:59'], ['#reinfNewBadge', '2026-11-26T23:59:59'], ['#giamNewBadge', '2026-11-26T23:59:59'], ['#mitNewBadge', '2026-11-30T23:59:59']].forEach(([sel, ate]) => {
+  [['#efdNewBadge', '2026-10-14T23:59:59'], ['#manualNewBadge', '2026-11-02T23:59:59'], ['#atribNewBadge', '2026-11-06T23:59:59'], ['#integraNewBadge', '2026-11-12T23:59:59'], ['#fiscNewBadge', '2026-11-16T23:59:59'], ['#dareNewBadge', '2026-11-16T23:59:59'], ['#inutNewBadge', '2026-11-23T23:59:59'], ['#reinfNewBadge', '2026-11-26T23:59:59'], ['#giamNewBadge', '2026-11-26T23:59:59'], ['#mitNewBadge', '2026-11-30T23:59:59'], ['#xcNewBadge', '2026-12-09T23:59:59'], ['#benefNewBadge', '2026-12-10T23:59:59']].forEach(([sel, ate]) => {
     const b = $(sel); if (b && new Date() <= new Date(ate)) b.hidden = false;
   });
   await checkLicenseGate();

@@ -3413,6 +3413,87 @@ ipcMain.handle('fiscal:rtcExportar', async (_evt, { formato }) => {
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
+// ---------------------------------------------------------------- Benefícios IBS/CBS por produto (módulo fiscal-benef, só com liberação)
+// Saídas (NF-e/NFC-e emitidas pela empresa): enquadramento da LC 214/2025 pelo NCM × o que a nota destacou. python/beneficios_saidas.py.
+// Nada nos XMLs é alterado. "Salvar na pasta da empresa": Excel + orientação para o cliente em <Empresa>\Relatórios\<AAAA>\<mês>.
+const _bfMod = _mod('fiscal-benef');
+let _bf = null;   // { xmls, res, salvoEm }
+const _bfNome = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+async function _bfGerar(flag, destino) {
+  const jsonOut = path.join(os.tmpdir(), `fc_bf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.json`);
+  await runFiscal(['beneficios-saidas', '--xmls', ..._bf.xmls, '--cnpj', _bf.res.cnpj, flag, destino, '--json', jsonOut], jsonOut);
+  const r = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+  if (r.erro) throw new Error(r.erro);
+}
+function _bfArquivos() {
+  const [a, m] = String(_bf.res.mes_ref || '').split('-');
+  const emp = _bfNome(_bf.res.empresa || _bf.res.cnpj);
+  return { a, m, xlsx: `Beneficios IBS-CBS por produto - ${emp} - ${m}-${a}.xlsx`, html: `Orientacao IBS-CBS por produto - ${emp} - ${m}-${a}.html` };
+}
+async function _bfSalvarEm(dirEmp) {
+  const f = _bfArquivos();
+  const dCli = pastaCliente.pastaMes(dirEmp, f.a, f.m, true);
+  if (!dCli) throw new Error('Não consegui abrir a pasta da empresa no drive.');
+  await _bfGerar('--xlsx', path.join(dCli, f.xlsx));
+  await _bfGerar('--orientacao', path.join(dCli, f.html));
+  _bf.salvoEm = dCli;
+  return { dir: dCli, arquivos: [f.xlsx, f.html] };
+}
+ipcMain.handle('benef:escolher', (_evt, modo) => _bfMod(async () => {
+  const arq = modo === 'arquivos';
+  const r = await dialog.showOpenDialog(mainWindow, arq
+    ? { title: 'XMLs ou .zip das notas de venda (NF-e e NFC-e)', filters: [{ name: 'XML ou ZIP', extensions: ['xml', 'zip'] }], properties: ['openFile', 'multiSelections'] }
+    : { title: 'Pasta com os XMLs das notas de venda (as subpastas e os .zip também são lidos)', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths.length) return { cancelado: true };
+  return arq ? { arquivos: r.filePaths } : { pasta: r.filePaths[0] };
+}));
+ipcMain.handle('benef:analisar', (_evt, origem) => _bfMod(async () => {
+  const o = origem || {};
+  const xmls = o.pasta ? [String(o.pasta)] : (Array.isArray(o.arquivos) ? o.arquivos.map(String) : []);
+  if (!xmls.length) return { error: 'Escolha a pasta ou os arquivos das notas de venda.' };
+  const jsonOut = path.join(os.tmpdir(), `fc_bf_${Date.now()}.json`);
+  await runFiscal(['beneficios-saidas', '--xmls', ...xmls, '--json', jsonOut], jsonOut);
+  const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+  if (res.erro) return { error: res.erro };
+  _bf = { xmls, res, salvoEm: '' };
+  const cli = _cliDe({ nome: res.empresa, cnpj: res.cnpj });
+  return { res, pastaCliente: cli ? cli.dir : '', drive: pastaCliente.disponivel() };
+}));
+ipcMain.handle('benef:exportar', (_evt, formato) => _bfMod(async () => {
+  if (!_bf) return { error: 'Faça a análise primeiro.' };
+  const f = _bfArquivos();
+  const xlsx = formato === 'xlsx';
+  const r = await dialog.showSaveDialog(mainWindow, { title: xlsx ? 'Salvar Excel' : 'Salvar orientação para o cliente',
+    defaultPath: path.join(app.getPath('documents'), xlsx ? f.xlsx : f.html),
+    filters: [xlsx ? { name: 'Planilha Excel', extensions: ['xlsx'] } : { name: 'Página HTML', extensions: ['html'] }] });
+  if (r.canceled || !r.filePath) return { cancelado: true };
+  await _bfGerar(xlsx ? '--xlsx' : '--orientacao', r.filePath);
+  shell.openPath(r.filePath);
+  return { path: r.filePath };
+}));
+ipcMain.handle('benef:salvarPasta', () => _bfMod(async () => {
+  if (!_bf) return { error: 'Faça a análise primeiro.' };
+  if (!pastaCliente.disponivel()) return { error: 'O drive do escritório (G:\\Drives compartilhados) não está acessível neste computador.' };
+  const cli = _cliDe({ nome: _bf.res.empresa, cnpj: _bf.res.cnpj });
+  if (!cli) return { semPasta: true };
+  return _bfSalvarEm(cli.dir);
+}));
+// nome da pasta não bate com o da empresa: a equipe aponta a pasta (fica lembrada nesta sessão)
+ipcMain.handle('benef:escolherPasta', () => _bfMod(async () => {
+  if (!_bf) return { error: 'Faça a análise primeiro.' };
+  const ini = pastaCliente.RAIZES.find((r) => { try { return fs.statSync(r).isDirectory(); } catch (_) { return false; } });
+  const r = await dialog.showOpenDialog(mainWindow, { title: `Pasta da empresa no drive · ${_bf.res.empresa || ''}`, defaultPath: ini || undefined, properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { cancelado: true };
+  const dir = pastaCliente.pastaDaEmpresa(r.filePaths[0]);
+  pastaCliente.lembrar(_bf.res.cnpj, dir);
+  return _bfSalvarEm(dir);
+}));
+ipcMain.handle('benef:abrirPasta', () => _bfMod(async () => {
+  if (!_bf || !_bf.salvoEm || !fs.existsSync(_bf.salvoEm)) return { error: 'Pasta não encontrada.' };
+  const e = await shell.openPath(_bf.salvoEm);
+  return e ? { error: e } : {};
+}));
+
 // ---------------------------------------------------------------- Inutilizadas × Domínio (equipe)
 // Explica a numeração faltante do relatório "Notas não lançadas" do Domínio: consulta de inutilização do Portal Nacional da NF-e
 // (CNPJ + ano; a pessoa marca o "Sou humano" — o sistema não resolve CAPTCHA — e o sistema lê a lista inteira) e SPED do cliente.

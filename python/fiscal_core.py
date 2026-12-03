@@ -3380,6 +3380,9 @@ def main(argv):
     if modo == 'apuracao-rtc':
         import apuracao_rtc as _rtc
         return _rtc.main_cli(argv[1:])
+    if modo == 'beneficios-saidas':
+        import beneficios_saidas as _bsa
+        return _bsa.main_cli(argv[1:])
     if modo == 'inutilizadas':
         import inutilizadas as _inu
         return _inu.main_cli(argv[1:])
