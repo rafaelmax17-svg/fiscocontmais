@@ -629,11 +629,10 @@
       <div class="fc-prog" id="domProg" hidden><i></i><span></span></div>
       <div class="dif-acts" style="margin-top:14px">
         <button class="act inv-export" id="domFechar">Fechar</button>
-        <button class="act inv-export" id="domTeste" title="Preenche o primeiro DARE marcado, confere e cancela (não grava)">Testar sem gravar</button>
         <button class="act inv-export" id="domGo" style="background:var(--accent);color:#fff;border-color:transparent">Lançar e gravar <b id="domN">${pend.length}</b></button>
       </div>`);
     const sel = () => lista.filter((x) => { const c = m.querySelector(`[data-dsel="${CSS.escape(chDom(x))}"]`); return c && c.checked && !c.disabled; });
-    const conta = () => { const n = sel().length; m.querySelector('#domN').textContent = n; m.querySelector('#domGo').disabled = !n; m.querySelector('#domTeste').disabled = !n; };
+    const conta = () => { const n = sel().length; m.querySelector('#domN').textContent = n; m.querySelector('#domGo').disabled = !n; };
     m.querySelectorAll('[data-dsel]').forEach((c) => c.onchange = conta);
     conta();
     m.querySelector('#domFechar').onclick = () => { m.hidden = true; };
@@ -683,7 +682,6 @@
     };
     // a pessoa confirmou que a empresa aberta no Domínio está certa (o nome lá pode ser diferente do cadastro na SEFIN)
     if (ign && m.querySelector('#domIgn')) m.querySelector('#domIgn').onclick = () => vai(ign.teste, true);
-    m.querySelector('#domTeste').onclick = () => vai(true, false);
     m.querySelector('#domGo').onclick = () => vai(false, false);
   }
 
