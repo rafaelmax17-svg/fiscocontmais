@@ -1,0 +1,322 @@
+﻿param([string]$Entrada)
+# FiscoCont+ · lança o ICMS Antecipado (DARE 1658 pago) no Domínio Escrita Fiscal
+# Tela: Movimentos › Outros › Impostos Lançados › Estadual ("Outros Lançamentos (Lançados Estaduais)").
+# O Domínio roda pelo GraphOn AppController (as telas chegam como imagem), então o robô usa só o teclado e confere cada
+# passo lendo a tela (OCR do Windows). Se algo não bate, cancela o registro (Alt+C) e para. Nunca grava o que não conferiu.
+# Caminho do teclado (testado na tela): Alt+N → Tab Data → Tab Ajuste (41) → Tab Valor → Tab Observação → Tab Ajuste no SPED
+# (digitar "RO020003" escolhe o item) → Tab Gravar → Tab Cancelar → Tab aba Geral → seta → (aba Complementar, foco no
+# Número Guia - DAR) → Tab Número de parcelas → Tab Código de receita (vem 1212, digitar troca) → Alt+G.
+# Depois do Gravar o Domínio já abre o próximo registro em branco.
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+
+function Ev($o) {
+  $j = ($o | ConvertTo-Json -Compress -Depth 6)
+  [Console]::Out.WriteLine('@@' + $j); [Console]::Out.Flush()
+}
+
+$cfg = Get-Content -Raw -Encoding UTF8 -LiteralPath $Entrada | ConvertFrom-Json
+
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class RB {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool f);
+  [DllImport("user32.dll")] public static extern short VkKeyScan(char c);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint c, uint t);
+  [DllImport("user32.dll")] public static extern short GetKeyState(int k);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] i, int size);
+
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L; public int T; public int R; public int B; }
+  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Explicit)] public struct INPUTU { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTU u; }
+
+  public class Jan { public IntPtr H; public string Titulo; public uint Pid; }
+  public static List<Jan> Janelas() {
+    var l = new List<Jan>();
+    EnumWindows((h, p) => {
+      if (!IsWindowVisible(h)) return true;
+      var sb = new StringBuilder(512); GetWindowText(h, sb, 512);
+      string t = sb.ToString(); if (t.Length == 0) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      l.Add(new Jan { H = h, Titulo = t, Pid = pid });
+      return true;
+    }, IntPtr.Zero);
+    return l;
+  }
+  public static uint PidDaFrente() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
+  public static bool Frente(IntPtr h) {
+    if (IsIconic(h)) { ShowWindow(h, 9); Thread.Sleep(400); }
+    uint pid;
+    uint fg = GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    uint eu = GetCurrentThreadId();
+    bool lig = fg != 0 && fg != eu && AttachThreadInput(eu, fg, true);
+    BringWindowToTop(h); SetForegroundWindow(h);
+    if (lig) AttachThreadInput(eu, fg, false);
+    Thread.Sleep(500);
+    return GetForegroundWindow() == h;
+  }
+  static void K(ushort vk, bool solta) {
+    var i = new INPUT[1];
+    i[0].type = 1;
+    i[0].u.ki.wVk = vk;
+    i[0].u.ki.wScan = (ushort)MapVirtualKey(vk, 0);
+    uint f = solta ? 2u : 0u;
+    if (vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28 || vk == 0x2E || vk == 0x2D || vk == 0x24 || vk == 0x23) f |= 1u;
+    i[0].u.ki.dwFlags = f;
+    SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+  }
+  public static void Tecla(ushort vk, int ms) { K(vk, false); Thread.Sleep(30); K(vk, true); Thread.Sleep(ms); }
+  public static void ComAlt(ushort vk, int ms) { K(0x12, false); Thread.Sleep(60); Tecla(vk, 60); K(0x12, true); Thread.Sleep(ms); }
+  // digita com as teclas do teclado (maiúsculas com Shift: o AppController perde a caixa quando o texto vai como Unicode)
+  public static bool Texto(string s, int ms) {
+    bool caps = (GetKeyState(0x14) & 1) != 0;
+    foreach (char c in s) {
+      short v = VkKeyScan(c);
+      if (v == -1) return false;
+      ushort vk = (ushort)(v & 0xff);
+      int mods = (v >> 8) & 0xff;
+      bool shift = (mods & 1) != 0;
+      if (caps && char.IsLetter(c)) shift = !shift;
+      if (shift) K(0x10, false);
+      if ((mods & 2) != 0) K(0x11, false);
+      if ((mods & 4) != 0) K(0x12, false);
+      Tecla(vk, 25);
+      if ((mods & 4) != 0) K(0x12, true);
+      if ((mods & 2) != 0) K(0x11, true);
+      if (shift) K(0x10, true);
+      Thread.Sleep(ms);
+    }
+    return true;
+  }
+}
+"@
+
+[void][RB]::SetProcessDPIAware()
+
+# ---------------------------------------------------------------- OCR do Windows (Windows.Media.Ocr)
+$script:ocr = $null
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+  $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+  $null = [Windows.Foundation.IAsyncOperation`1, Windows.Foundation, ContentType = WindowsRuntime]
+  $null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Foundation, ContentType = WindowsRuntime]
+  $null = [Windows.Storage.Streams.RandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
+  $null = [Windows.Globalization.Language, Windows.Foundation, ContentType = WindowsRuntime]
+  $script:asTaskG = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+      $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+  $script:ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+  if ($null -eq $script:ocr) {
+    foreach ($tag in @('pt-BR', 'pt', 'en-US')) {
+      $lg = New-Object Windows.Globalization.Language($tag)
+      if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($lg)) { $script:ocr = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lg); break }
+    }
+  }
+} catch { $script:ocr = $null }
+if ($null -eq $script:ocr) {
+  Ev @{ tipo = 'erro'; erro = 'O leitor de tela do Windows (OCR) não está disponível neste computador. Sem ele o sistema não consegue conferir o que digita no Domínio.' }
+  exit 3
+}
+
+function Await($op, [Type]$t) {
+  $task = $script:asTaskG.MakeGenericMethod($t).Invoke($null, @($op))
+  [void]$task.Wait(-1)
+  return $task.Result
+}
+
+$script:tmp = Join-Path ([IO.Path]::GetTempPath()) ('fc_dom_' + [Guid]::NewGuid().ToString('N') + '.png')
+$script:ultimaTela = ''
+
+function LerTela([IntPtr]$h) {
+  $r = New-Object RB+RECT
+  [void][RB]::GetWindowRect($h, [ref]$r)
+  $w = $r.R - $r.L; $a = $r.B - $r.T
+  if ($w -lt 50 -or $a -lt 50) { return '' }
+  $bmp = New-Object System.Drawing.Bitmap($w, $a)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
+  $g.Dispose()
+  # telas pequenas: amplia 2x (o texto do Domínio é miúdo e o OCR lê melhor)
+  $f = 1
+  if ($w -lt 2200) { $f = 2 }
+  if ($f -gt 1) {
+    $b2 = New-Object System.Drawing.Bitmap(($w * $f), ($a * $f))
+    $g2 = [System.Drawing.Graphics]::FromImage($b2)
+    $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g2.DrawImage($bmp, 0, 0, ($w * $f), ($a * $f))
+    $g2.Dispose(); $bmp.Dispose(); $bmp = $b2
+  }
+  $bmp.Save($script:tmp, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  $sf = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($script:tmp)) ([Windows.Storage.StorageFile])
+  $st = Await ($sf.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+  try {
+    $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($st)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $sb = Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $res = Await ($script:ocr.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
+  } finally { $st.Dispose() }
+  $txt = (($res.Lines | ForEach-Object { $_.Text }) -join "`n")
+  $script:ultimaTela = $txt
+  return $txt
+}
+
+# compara sem acento, sem espaço e sem as trocas comuns do OCR (O/0, I/L/1, S/5, B/8, ponto/vírgula)
+function Norm([string]$s) {
+  if ($null -eq $s) { return '' }
+  $d = $s.Normalize([Text.NormalizationForm]::FormD)
+  $sb = New-Object Text.StringBuilder
+  foreach ($c in $d.ToCharArray()) {
+    if ([Globalization.CharUnicodeInfo]::GetUnicodeCategory($c) -ne [Globalization.UnicodeCategory]::NonSpacingMark) { [void]$sb.Append($c) }
+  }
+  $t = ($sb.ToString().ToUpperInvariant() -replace '\s', '')
+  return $t.Replace('O', '0').Replace('Q', '0').Replace('D', '0').Replace('I', '1').Replace('L', '1').Replace('|', '1').Replace('!', '1').Replace('S', '5').Replace('B', '8').Replace('.', ',')
+}
+function Tem([string]$tela, [string]$s) { return (Norm $tela).Contains((Norm $s)) }
+
+# ---------------------------------------------------------------- janela do Domínio
+$script:dom = $null
+function AchaDominio() {
+  $js = [RB]::Janelas()
+  $p = $js | Where-Object { $_.Titulo -match 'Escrita Fiscal' -and $_.Titulo -match '^Dom' } | Select-Object -First 1
+  if (-not $p) { return $null }
+  # se a tela de lançamentos vier como janela própria, é ela que se lê; senão, a janela do Domínio (a tela fica dentro)
+  $d = $js | Where-Object { $_.Pid -eq $p.Pid -and $_.Titulo -match 'Estaduais' } | Select-Object -First 1
+  return @{ principal = $p.H; tela = $(if ($d) { $d.H } else { $p.H }); pid = $p.Pid }
+}
+function NaFrente() { return ([RB]::PidDaFrente() -eq $script:dom.pid) }
+function Confere() {
+  if (-not (NaFrente)) { throw 'PAROU: outra janela ficou na frente do Domínio (clicar fora dele para o sistema).' }
+}
+
+$TAB = 0x09; $DIR = 0x27
+function Tab([int]$n = 1, [int]$ms = 350) { for ($k = 0; $k -lt $n; $k++) { Confere; [RB]::Tecla($TAB, $ms) } }
+function Dig([string]$s) { Confere; if (-not [RB]::Texto($s, 20)) { throw "não consegui digitar ""$s"" com o teclado deste computador" } }
+
+$script:emEdicao = $false
+function Descartar() {
+  if ($script:emEdicao -and (NaFrente)) { [RB]::ComAlt(0x43, 1200) }   # Alt+C = Cancelar
+  $script:emEdicao = $false
+}
+
+# ---------------------------------------------------------------- início
+$script:dom = AchaDominio
+if (-not $script:dom) { Ev @{ tipo = 'erro'; erro = 'Não encontrei o Domínio Escrita Fiscal aberto neste computador.' }; exit 2 }
+if (-not [RB]::Frente($script:dom.principal)) {
+  Start-Sleep -Milliseconds 600
+  if (-not (NaFrente)) { [void][RB]::Frente($script:dom.principal) }
+  if (-not (NaFrente)) { Ev @{ tipo = 'erro'; erro = 'Não consegui trazer o Domínio para a frente. Clique no Domínio e tente de novo.' }; exit 2 }
+}
+Start-Sleep -Milliseconds 700
+
+$tela = LerTela $script:dom.principal
+if ($script:dom.tela -ne $script:dom.principal) { $tela = $tela + "`n" + (LerTela $script:dom.tela) }
+if (-not ((Tem $tela 'Outros Lançamentos') -and (Tem $tela 'Estaduais'))) {
+  Ev @{ tipo = 'erro'; erro = 'A tela "Outros Lançamentos (Lançados Estaduais)" não está aberta no Domínio. Abra em Movimentos › Outros › Impostos Lançados › Estadual e tente de novo.'; tela = $tela }
+  exit 2
+}
+if (-not (Tem $tela 'Novo')) {
+  Ev @{ tipo = 'erro'; erro = 'A tela de lançamentos está com um registro em edição. Grave ou cancele esse registro no Domínio e tente de novo.'; tela = $tela }
+  exit 2
+}
+if ($cfg.competencia -and -not (Tem $tela $cfg.competencia)) {
+  Ev @{ tipo = 'erro'; erro = "O Domínio não está na competência $($cfg.competencia). Troque a competência no Domínio e tente de novo."; tela = $tela; motivo = 'competencia' }
+  exit 2
+}
+if (-not $cfg.ignorarEmpresa -and $cfg.palavras) {
+  $ok = $false
+  foreach ($p in $cfg.palavras) { if (Tem $tela $p) { $ok = $true; break } }
+  if (-not $ok) { Ev @{ tipo = 'erro'; erro = 'empresa'; tela = $tela; motivo = 'empresa' }; exit 2 }
+}
+Ev @{ tipo = 'pronto' }
+
+$precisaNovo = $true
+$i = 0
+try {
+  foreach ($x in $cfg.itens) {
+    $i++
+    Ev @{ tipo = 'item'; i = $i; nr = $x.nr }
+    if ($precisaNovo) { Confere; [RB]::ComAlt(0x4E, 1400) }   # Alt+N = Novo
+    $script:emEdicao = $true
+    $precisaNovo = $false
+
+    # aba Geral
+    Tab 1 400
+    Dig $x.data8; Tab 1 400
+    Dig '41'; Tab 1 900
+    Dig $x.valor; Tab 1 400
+    Dig $x.obs; Tab 1 500
+    Dig 'RO020003'; Start-Sleep -Milliseconds 900
+    Confere
+    $t = LerTela $script:dom.tela
+    $falta = @()
+    foreach ($s in @($x.data, 'RECOLHIMENTOS ANTECIPADOS', $x.valor, $x.nr, 'RO020003')) { if (-not (Tem $t $s)) { $falta += $s } }
+    if ($falta.Count) { throw ('Na aba Geral, não encontrei na tela: ' + ($falta -join ' · ')) }
+
+    # aba Complementar
+    Tab 3 400
+    Confere; [RB]::Tecla($DIR, 900)
+    $t = LerTela $script:dom.tela
+    if (-not ((Tem $t 'Número Guia') -and (Tem $t 'Código de receita'))) { throw 'A aba Complementar não abriu.' }
+    Dig $x.nr; Tab 2 400
+    Dig '1658'; Start-Sleep -Milliseconds 600
+    Confere
+    $t = LerTela $script:dom.tela
+    $falta = @()
+    foreach ($s in @($x.nr, '1658')) { if (-not (Tem $t $s)) { $falta += $s } }
+    if ($falta.Count) { throw ('Na aba Complementar, não encontrei na tela: ' + ($falta -join ' · ')) }
+
+    if ($cfg.teste) {
+      Descartar
+      Ev @{ tipo = 'conferido'; i = $i; nr = $x.nr }
+      $precisaNovo = $true
+      break
+    }
+
+    Confere; [RB]::ComAlt(0x47, 2000)   # Alt+G = Gravar
+    $t = LerTela $script:dom.tela
+    if ((Tem $t $x.nr) -or -not (Tem $t 'Cancelar')) {
+      Start-Sleep -Milliseconds 1500
+      $t = LerTela $script:dom.tela
+    }
+    if (Tem $t $x.nr) {
+      $script:emEdicao = $false
+      Ev @{ tipo = 'duvida'; i = $i; nr = $x.nr; parc = $x.parc }
+      throw 'Depois do Gravar, a tela ainda mostra este DARE (o Domínio pode ter mostrado um aviso). Confira no Domínio se ele foi gravado.'
+    }
+    # gravou: o Domínio já abre o próximo registro em branco
+    Ev @{ tipo = 'gravado'; i = $i; nr = $x.nr; parc = $x.parc }
+  }
+  Descartar
+  Ev @{ tipo = 'fim'; n = $i }
+} catch {
+  $msg = [string]$_.Exception.Message
+  if ($msg -like 'PAROU:*') {
+    $msg = $msg.Substring(7).Trim()
+    if ($script:emEdicao) { $msg += ' O registro que estava sendo digitado ficou aberto no Domínio: clique em Cancelar nele.' }
+    $script:emEdicao = $false
+  } else { Descartar }
+  Ev @{ tipo = 'erro'; erro = $msg; i = $i; tela = $script:ultimaTela }
+  exit 1
+} finally {
+  Remove-Item -LiteralPath $script:tmp -ErrorAction SilentlyContinue
+}

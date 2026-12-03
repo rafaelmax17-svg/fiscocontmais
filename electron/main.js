@@ -826,6 +826,57 @@ ipcMain.handle('dare:extrato', (_evt, x) => _dare(() => dare.extrato(x)));
 ipcMain.handle('dare:lerPagos', (_evt, mes, opc) => _dare(() => dare.lerPagos(mes, opc || {})));
 ipcMain.handle('dare:dadosPagos', (_evt, mes) => _dare(() => dare.dadosPagos(mes)));
 ipcMain.handle('dare:extratoPago', (_evt, x) => _dare(() => dare.extratoPago(x)));
+// ICMS Antecipado (DARE 1658 pago) lançado no Domínio Escrita Fiscal — electron/dominio_robo.js (+ dominio_robo.ps1).
+// O que foi gravado fica marcado na nuvem (dare/dom_<IE>) e também em userData/dominio-antecipado.json (cópia local).
+const domRobo = require('./dominio_robo');
+const _domLocalArq = () => path.join(app.getPath('userData'), 'dominio-antecipado.json');
+const _domLocal = () => { try { return JSON.parse(fs.readFileSync(_domLocalArq(), 'utf-8')); } catch (_) { return {}; } };
+const _ieDom = (ie) => String(ie || '').replace(/\D/g, '').replace(/^0+/, '');
+ipcMain.handle('dare:domLancados', (_evt, ie) => _dare(async () => {
+  const r = await dare.lancadosDominio(ie);
+  const loc = _domLocal()[_ieDom(ie)] || {};
+  return { lancados: { ...loc, ...r.lancados }, rodando: domRobo.rodando() };
+}));
+ipcMain.handle('dare:domDesmarcar', (_evt, o) => _dare(async () => {
+  const { ie, k } = o || {};
+  await dare.desmarcarDominio(ie, k);
+  const loc = _domLocal(); if (loc[_ieDom(ie)]) { delete loc[_ieDom(ie)][k]; try { fs.writeFileSync(_domLocalArq(), JSON.stringify(loc, null, 1)); } catch (_) {} }
+  return {};
+}));
+ipcMain.handle('dare:domParar', () => _dare(async () => domRobo.parar()));
+// lançado à mão no Domínio: marca para o sistema não lançar de novo
+ipcMain.handle('dare:domMarcar', (_evt, o) => _dare(async () => {
+  const { ie, k, mes, data, valor } = o || {};
+  if (!_ieDom(ie) || !/^\d+_\d+$/.test(String(k || ''))) throw new Error('DARE inválido.');
+  const info = { mes: mes || '', data: data || '', valor: Number(valor) || 0, manual: true };
+  const loc = _domLocal(); (loc[_ieDom(ie)] = loc[_ieDom(ie)] || {})[k] = { ...info, em: new Date().toISOString() };
+  try { fs.writeFileSync(_domLocalArq(), JSON.stringify(loc, null, 1)); } catch (_) {}
+  await dare.marcarDominio(ie, k, info);
+  return {};
+}));
+ipcMain.handle('dare:domLancar', (_evt, o) => _dare(async () => {
+  const { ie, mes, empresa, itens, teste, ignorarEmpresa } = o || {};
+  if (!_ieDom(ie)) throw new Error('Escolha a empresa.');
+  const por = new Map((itens || []).map((x) => [String(x.nr).replace(/\D/g, ''), x]));
+  const marcas = [], falhaMarca = [];
+  const marcar = (ev, duvida) => {
+    const x = por.get(String(ev.nr)) || {};
+    const k = `${ev.nr}_${ev.parc || '00'}`;
+    const info = { mes, data: x.pagoEm || '', valor: x.valorN || 0, ...(duvida ? { duvida: true } : {}) };
+    const loc = _domLocal(); (loc[_ieDom(ie)] = loc[_ieDom(ie)] || {})[k] = { ...info, em: new Date().toISOString() };
+    try { fs.writeFileSync(_domLocalArq(), JSON.stringify(loc, null, 1)); } catch (_) {}
+    marcas.push(dare.marcarDominio(ie, k, info).catch(() => falhaMarca.push(ev.nr)));
+  };
+  const r = await domRobo.lancar({ itens, mes, empresa, teste, ignorarEmpresa }, (ev) => {
+    if (ev.tipo === 'gravado') marcar(ev, false);
+    else if (ev.tipo === 'duvida') marcar(ev, true);
+    try { mainWindow.webContents.send('dare:domProg', { tipo: ev.tipo, i: ev.i, nr: ev.nr }); } catch (_) {}
+  });
+  await Promise.all(marcas);
+  try { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } } catch (_) {}
+  const { eventos, ...resto } = r;
+  return { ...resto, gravados: r.gravados.map((e) => e.nr), duvida: r.duvida.map((e) => e.nr), falhaMarca };
+}));
 // abre o PDF salvo ou a pasta da empresa (só caminhos dentro da pasta dos DAREs)
 ipcMain.handle('dare:abrir', (_evt, arq) => _dare(async () => {
   const alvo = path.resolve(String(arq || ''));

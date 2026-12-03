@@ -2374,3 +2374,8 @@ body.menu-grupos .mg-lista{display:flex;flex-direction:column;gap:2px}
 .ia-ic{background:#fff}
 .ia-ic .lbot{width:27px}
 .dr-tab small.dr-qd{display:block;margin-top:2px;font-size:10.5px;color:#0e7490;font-weight:600}
+/* Débitos e DARE · lançar ICMS Antecipado no Domínio */
+.dp-dom{background:#eef2ff;border-color:#c7d2fe;color:#3730a3;font-weight:700}
+.dom-pass{margin-top:12px;padding:12px 14px;border:1px solid var(--line,#e5e9f1);border-left:4px solid #6366f1;border-radius:10px;font-size:12.5px;line-height:1.5}
+.dom-pass ol{margin:6px 0 6px 18px;padding:0}.dom-pass small{color:var(--ink2,#5a6785);display:block}
+#usrModal .usr-modal-box:has(.dom-pass){width:min(760px,94vw)}

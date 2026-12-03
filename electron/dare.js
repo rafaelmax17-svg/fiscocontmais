@@ -741,6 +741,28 @@ async function dadosPagos(mes) {
   return { mes, emps, meta, gerados, pasta: pasta(), rodando: _lendoPg || _lendo || !!_prep };
 }
 
+// ICMS Antecipado (receita 1658) já lançado no Domínio pelo robô: dare/dom_<IE sem zeros> { lancados: { '<nr>_<parc>': {...} } }
+// duvida: o Gravar foi apertado mas a tela não confirmou — a pessoa confere no Domínio antes de lançar de novo.
+const _idDom = (ie) => `dom_${_so(ie).replace(/^0+/, '')}`;
+async function lancadosDominio(ie) {
+  _exige();
+  const { db, f } = _fs();
+  const s = await f.getDoc(f.doc(db, COL, _idDom(ie)));
+  return { lancados: s.exists() ? (s.data().lancados || {}) : {} };
+}
+async function marcarDominio(ie, k, info) {
+  _exige();
+  const { db, f } = _fs();
+  const ses = auth.sessao() || {};
+  await f.setDoc(f.doc(db, COL, _idDom(ie)), { ie: _so(ie), lancados: { [k]: { ...info, em: new Date().toISOString(), por: ses.nome || ses.email || '' } } }, { merge: true });
+}
+async function desmarcarDominio(ie, k) {
+  _exige();
+  const { db, f } = _fs();
+  await f.updateDoc(f.doc(db, COL, _idDom(ie)), new f.FieldPath('lancados', String(k)), f.deleteField());
+  return {};
+}
+
 // DAREs pagos de uma inscrição em alguns meses (para o Corretor do SPED conferir os ajustes de crédito do E111).
 // Lê só o que o módulo já guardou (dare/pg_<AAAAMM>_<IE>); não consulta o portal. null = nada lido para essa IE.
 async function pagosDaIE(ie, meses) {
@@ -796,4 +818,4 @@ async function extratoPago(x) {
   finally { P.liberar(true); }
 }
 
-module.exports = { init, podeUsar, ler, resumo, dados, previa, preparar, novoCodigo, emitir, cancelar, extrato, lerPagos, dadosPagos, extratoPago, pagosDaIE, PASTA_PADRAO };
+module.exports = { init, podeUsar, ler, resumo, dados, previa, preparar, novoCodigo, emitir, cancelar, extrato, lerPagos, dadosPagos, extratoPago, pagosDaIE, lancadosDominio, marcarDominio, desmarcarDominio, PASTA_PADRAO };

@@ -547,7 +547,7 @@
       </div>
       ${falhas.length ? `<div class="fc-aviso" style="margin:12px 0 0">Não consegui consultar ${falhas.length} empresa(s) na última consulta: ${falhas.slice(0, 6).map((m) => e(m.nome)).join(', ')}${falhas.length > 6 ? '…' : ''}. Clique em “Atualizar pagos” para tentar de novo.</div>` : ''}
       ${grupos.length ? grupos.map((g) => `<div class="dp-emp"><div class="dp-eh"><div><b>${e(g.nome)}</b><small>IE ${e(g.ie)}${g.cnpj ? ' · CNPJ ' + fmtCnpj(g.cnpj) : ''}${g.qd ? ` · 🕒 consultado em ${qdo(g.qd)}` : ''}</small></div>
-          <div class="dp-et"><button class="fc-b" data-cpemp="${e(g.ie)}">⧉ copiar números desta empresa</button>pago no período <b>${brl(soma(g.l))}</b></div></div>
+          <div class="dp-et">${L.some((x) => x.ie === g.ie && eh1658(x)) ? `<button class="fc-b dp-dom" data-dom="${e(g.ie)}" title="Lança os DAREs 1658 pagos no período em Movimentos › Outros › Impostos Lançados › Estadual do Domínio">⇢ Lançar antecipados no Domínio</button>` : ''}<button class="fc-b" data-cpemp="${e(g.ie)}">⧉ copiar números desta empresa</button>pago no período <b>${brl(soma(g.l))}</b></div></div>
         <table class="fc-tab dp-tab"><thead><tr><th>Lançamento</th><th>Receita</th><th>Vencimento</th><th>Pago em</th><th class="dr-n">Valor lançado</th><th class="dr-n">Valor pago</th><th class="dr-n">Acréscimo</th><th>Situação</th><th>Extrato</th></tr></thead>
         <tbody>${g.l.map(linha).join('')}</tbody></table></div>`).join('')
         : `<div class="fc-sub" style="padding:18px 4px">${L.length ? 'Nenhum DARE pago com esses filtros.' : `Nenhum DARE pago em ${e(mesTxt(P.mes))} nas empresas consultadas.`}</div>`}
@@ -583,7 +583,108 @@
       copia(l, `${l.length} número${l.length === 1 ? '' : 's'} de DARE copiado${l.length === 1 ? '' : 's'} (um por linha).`).then(desenharPagos);
     });
     document.querySelectorAll('#drRaiz [data-pext]').forEach((b) => b.onclick = () => extratoPago(por.get(b.dataset.pext)));
+    document.querySelectorAll('#drRaiz [data-dom]').forEach((b) => b.onclick = () => domAbrir(L.filter((x) => x.ie === b.dataset.dom && eh1658(x))));
     document.querySelectorAll('#drRaiz [data-abrir]').forEach((a) => a.onclick = async (ev) => { ev.preventDefault(); const r = await window.fiscocont.dare.abrir(a.dataset.abrir); if (r && r.error) toast(r.error, true); });
+  }
+
+  // ------------------------------------------------------------------ ICMS Antecipado (1658) → Domínio Escrita Fiscal
+  // O sistema digita no Domínio (tela Outros Lançamentos · Lançados Estaduais) cada DARE 1658 pago no período:
+  // Data = pago em · Ajuste 41 · Valor = valor lançado · Observação "DARE ICMS Antecipado n. <nº>" · Ajuste no SPED RO020003 ·
+  // Complementar: Número Guia - DAR = nº do DARE e Código de receita 1658 · Gravar. Confere a tela antes de gravar cada um.
+  const eh1658 = (x) => /^\s*1658\b/.test(String(x.rec || ''));
+  const MESAB = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+  const chDom = (x) => `${String(x.nr).replace(/\D/g, '')}_${x.parc || '00'}`;
+  let _domDesliga = null;
+  async function domAbrir(lista, msg, ign) {
+    if (!lista.length) return;
+    const x0 = lista[0], P = R.pg, comp = `${MESAB[+P.mes.slice(4) - 1]}/${P.mes.slice(0, 4)}`;
+    const r = await window.fiscocont.dare.domLancados(x0.ie);
+    if (r && r.error) { toast(r.error, true); return; }
+    const lanc = r.lancados || {};
+    lista = [...lista].sort((a, b) => (dt(a.pagoEm) || 0) - (dt(b.pagoEm) || 0) || a.nr.localeCompare(b.nr));
+    const fmtV = (v) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const quando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR').slice(0, 17).replace(',', '') : '');
+    const st = (x) => {
+      const l = lanc[chDom(x)];
+      if (!l) return `<span class="dp-st ed">a lançar</span> <a href="#" data-dja="${e(chDom(x))}" title="Lançado à mão no Domínio: marca para o sistema não lançar de novo">já está no Domínio</a>`;
+      if (l.duvida) return `<span class="dp-st at">conferir no Domínio</span><small class="dp-pr">o Gravar foi feito em ${e(quando(l.em))}, mas a tela não confirmou</small> <a href="#" data-dlib="${e(chDom(x))}">não foi gravado, liberar</a>`;
+      return `<span class="dp-st pc">${l.manual ? 'já estava no Domínio' : 'lançado'}</span><small class="dp-pr">${l.manual ? 'marcado' : 'gravado'} em ${e(quando(l.em))}${l.por ? ' · ' + e(l.por) : ''}</small> <a href="#" data-dlib="${e(chDom(x))}">desmarcar</a>`;
+    };
+    const pend = lista.filter((x) => !lanc[chDom(x)]);
+    const m = usrModal(`
+      <div class="dif-k">Débitos e DARE · Domínio Escrita Fiscal</div>
+      <h3 style="margin:6px 0 2px">Lançar ICMS Antecipado no Domínio</h3>
+      <div class="dif-sub">${e(x0.razao || x0.nome)} · IE ${e(x0.ie)} · competência <b>${e(comp)}</b> · DAREs de receita 1658 pagos em ${e(mesTxt(P.mes))}</div>
+      ${msg ? `<div class="fc-aviso" style="margin:12px 0 0">${msg}</div>` : ''}
+      <table class="fc-tab dp-tab" style="margin-top:12px"><thead><tr><th></th><th>DARE</th><th>Pago em</th><th class="dr-n">Valor lançado</th><th>Situação</th></tr></thead><tbody>
+      ${lista.map((x) => `<tr><td><input type="checkbox" data-dsel="${e(chDom(x))}" ${lanc[chDom(x)] ? 'disabled' : 'checked'}></td><td><b>${e(x.nr)}</b><small>parc. ${e(x.parc || '00')}</small></td>
+        <td>${e(x.pagoEm)}</td><td class="dr-n">${fmtV(x.valorN)}</td><td>${st(x)}</td></tr>`).join('')}
+      </tbody></table>
+      <div class="dom-pass"><b>Antes de começar, no Domínio:</b>
+        <ol><li>Abra a empresa <b>${e(x0.razao || x0.nome)}</b> na competência <b>${e(comp)}</b>.</li>
+        <li>Abra <b>Movimentos › Outros › Impostos Lançados › Estadual</b> e deixe a tela aberta, sem registro em edição.</li>
+        <li>Enquanto o sistema digita, não use o mouse nem o teclado. <b>Para parar, clique em qualquer outra janela.</b></li></ol>
+        <small>Para cada DARE: Data = pago em · Ajuste 41 · Valor = valor lançado · Observação “DARE ICMS Antecipado n. nº” · Ajuste no SPED RO020003 ·
+        aba Complementar: Número Guia - DAR = nº do DARE e Código de receita 1658 · Gravar. O sistema lê a tela e confere tudo antes de gravar; se algo não bater, cancela o registro e para.</small></div>
+      <div class="fc-prog" id="domProg" hidden><i></i><span></span></div>
+      <div class="dif-acts" style="margin-top:14px">
+        <button class="act inv-export" id="domFechar">Fechar</button>
+        <button class="act inv-export" id="domTeste" title="Preenche o primeiro DARE marcado, confere e cancela (não grava)">Testar sem gravar</button>
+        <button class="act inv-export" id="domGo" style="background:var(--accent);color:#fff;border-color:transparent">Lançar e gravar <b id="domN">${pend.length}</b></button>
+      </div>`);
+    const sel = () => lista.filter((x) => { const c = m.querySelector(`[data-dsel="${CSS.escape(chDom(x))}"]`); return c && c.checked && !c.disabled; });
+    const conta = () => { const n = sel().length; m.querySelector('#domN').textContent = n; m.querySelector('#domGo').disabled = !n; m.querySelector('#domTeste').disabled = !n; };
+    m.querySelectorAll('[data-dsel]').forEach((c) => c.onchange = conta);
+    conta();
+    m.querySelector('#domFechar').onclick = () => { m.hidden = true; };
+    m.querySelectorAll('[data-dlib]').forEach((a) => a.onclick = async (ev) => {
+      ev.preventDefault();
+      const q = await window.fiscocont.dare.domDesmarcar({ ie: x0.ie, k: a.dataset.dlib });
+      if (q && q.error) { toast(q.error, true); return; }
+      domAbrir(lista);
+    });
+    m.querySelectorAll('[data-dja]').forEach((a) => a.onclick = async (ev) => {
+      ev.preventDefault();
+      const x = lista.find((y) => chDom(y) === a.dataset.dja); if (!x) return;
+      const q = await window.fiscocont.dare.domMarcar({ ie: x0.ie, k: chDom(x), mes: P.mes, data: x.pagoEm, valor: x.valorN });
+      if (q && q.error) { toast(q.error, true); return; }
+      domAbrir(lista);
+    });
+    const vai = async (teste, ignorarEmpresa) => {
+      const itens = sel();
+      if (!itens.length) return;
+      m.querySelectorAll('button, input').forEach((b) => { b.disabled = true; });
+      const pg = m.querySelector('#domProg'); pg.hidden = false;
+      const txt = (t) => { pg.querySelector('span').textContent = t; };
+      txt('Abrindo o Domínio e conferindo a tela…');
+      if (_domDesliga) _domDesliga();
+      _domDesliga = window.fiscocont.dare.onDomProg((ev) => {
+        if (ev.tipo === 'item') txt(`${teste ? 'Testando' : 'Lançando'} ${ev.i} de ${teste ? 1 : itens.length} · DARE ${ev.nr}…`);
+        else if (ev.tipo === 'gravado') txt(`DARE ${ev.nr} gravado no Domínio.`);
+      });
+      const q = await window.fiscocont.dare.domLancar({ ie: x0.ie, mes: P.mes, empresa: x0.razao || x0.nome, teste, ignorarEmpresa,
+        itens: (teste ? itens.slice(0, 1) : itens).map((x) => ({ nr: x.nr, parc: x.parc || '00', pagoEm: x.pagoEm, valorN: x.valorN })) });
+      if (_domDesliga) { _domDesliga(); _domDesliga = null; }
+      if (q && q.error) { domAbrir(lista, e(q.error)); return; }
+      const nG = (q.gravados || []).length;
+      if (q.motivo === 'empresa') {
+        domAbrir(lista, `O sistema não encontrou “${e(x0.razao || x0.nome)}” na tela do Domínio. Confira a empresa aberta no Domínio.
+          <div style="margin-top:8px"><button class="fc-b" id="domIgn">A empresa aberta no Domínio está certa, continuar</button></div>`, { teste });
+        return;
+      }
+      let aviso = '';
+      if (teste && q.conferido) aviso = '✓ Teste concluído: o sistema preencheu o primeiro DARE, conferiu as duas abas e cancelou o registro (nada foi gravado). Pode lançar e gravar.';
+      else if (q.erro) aviso = `${nG ? `${nG} DARE(s) gravado(s). ` : ''}O lançamento parou: ${e(q.erro)}`;
+      else aviso = `✓ ${nG} DARE(s) gravado(s) no Domínio.`;
+      if ((q.duvida || []).length) aviso += ` Confira no Domínio o DARE ${e(q.duvida.join(', '))}: o Gravar foi feito, mas a tela não confirmou.`;
+      if ((q.falhaMarca || []).length) aviso += ' (A marcação na nuvem falhou para alguns DAREs; ficou só neste computador.)';
+      toast(q.erro ? 'O lançamento no Domínio parou.' : teste ? 'Teste no Domínio concluído.' : `${nG} DARE(s) lançado(s) no Domínio.`, !!q.erro);
+      domAbrir(lista, aviso);
+    };
+    // a pessoa confirmou que a empresa aberta no Domínio está certa (o nome lá pode ser diferente do cadastro na SEFIN)
+    if (ign && m.querySelector('#domIgn')) m.querySelector('#domIgn').onclick = () => vai(ign.teste, true);
+    m.querySelector('#domTeste').onclick = () => vai(true, false);
+    m.querySelector('#domGo').onclick = () => vai(false, false);
   }
 
   async function atualizarPagos() {
