@@ -601,6 +601,11 @@ def parse_xml(path):
     # É uma NF-e/NFC-e de verdade? (tem infNFe + emitente). Eventos/cancelamentos/
     # inutilizações apontam a chave mas não têm infNFe/emit -> não são nota.
     is_nota = bool(re.search(r'<infNFe\b', t) and emit and ch)
+    # XML que não é nota mas diz que a nota foi cancelada: evento de cancelamento (110111/110112) registrado
+    # (cStat 135/136/155) ou resumo da NF-e (resNFe) com cSitNFe 3 = cancelada
+    canc = bool(not is_nota and ch and (
+        (re.search(r'<tpEvento>11011[12]</tpEvento>', t) and re.search(r'<cStat>(135|136|155)</cStat>', t))
+        or (re.search(r'<resNFe\b', t) and re.search(r'<cSitNFe>3</cSitNFe>', t))))
     modelo = ch[20:22] if len(ch) == 44 else ''
     # ICMS desonerado: pares (valor, motivo) por item — vICMSDeson sempre vem
     # seguido de motDesICMS dentro do mesmo grupo <ICMSxx>, então casar nessa
@@ -625,6 +630,7 @@ def parse_xml(path):
         'tp': tp.group(1) if tp else '',
         'modelo': modelo,
         'is_nota': is_nota,
+        'canc_evento': canc,
     }
 
 def parse_cte(path):
@@ -903,7 +909,58 @@ def coletar_xmls(caminhos):
 # --------------------------------------------------------------------------- #
 # Conferência NF-e Entradas × SPED
 # --------------------------------------------------------------------------- #
-def conferencia(sped, xml_paths, tol=0.02):
+def _ler_situ(caminho):
+    """Cache das consultas de situação na SEFAZ ({chave: {situacao, quando, ...}}) — o mesmo do Corretor."""
+    if not caminho or not os.path.exists(caminho):
+        return {}
+    try:
+        with open(caminho, encoding='utf-8') as fh:
+            j = json.load(fh)
+        return j.get('itens', j) if isinstance(j, dict) else {}
+    except Exception:
+        return {}
+
+
+def aplicar_situacao_faltantes(cf, situ=None):
+    """Separa, das notas faltantes no SPED, as que estão canceladas/denegadas na SEFAZ — essas não se escrituram
+    (nota de terceiro cancelada não tem validade e não dá crédito). Fonte: evento de cancelamento/resumo cancelado
+    que veio junto nos XMLs, ou a consulta da chave na SEFAZ autorizadora (cache). Pode rodar de novo sobre o
+    resultado (ex.: depois de consultar a SEFAZ): junta tudo e separa outra vez."""
+    situ = situ or {}
+    evs = set(cf.get('cancel_eventos') or [])
+    todas = list(cf.get('faltantes') or []) + list(cf.get('faltantes_canceladas') or [])
+    ativas, canc = [], []
+    n_aut = n_sem = 0
+    for x in todas:
+        h = situ.get(x.get('chave')) or {}
+        st = h.get('situacao') or ''
+        if x.get('chave') in evs and st not in ('cancelada', 'denegada'):
+            x['sit'], x['sit_fonte'], x['sit_quando'] = 'cancelada', 'evento de cancelamento nos XMLs', ''
+        elif st in ('cancelada', 'denegada'):
+            x['sit'], x['sit_fonte'], x['sit_quando'] = st, 'consulta na SEFAZ', (h.get('quando') or '')[:10]
+        elif st == 'autorizada':
+            x['sit'], x['sit_fonte'], x['sit_quando'] = 'autorizada', 'consulta na SEFAZ', ''
+            n_aut += 1
+        else:
+            x['sit'], x['sit_fonte'], x['sit_quando'] = '', '', ''
+            n_sem += 1
+        (canc if x['sit'] in ('cancelada', 'denegada') else ativas).append(x)
+    cf['faltantes'] = ativas
+    cf['faltantes_canceladas'] = canc
+    cf['qtd_faltantes'] = len(ativas)
+    cf['qtd_falt_canceladas'] = len(canc)
+    cf['qtd_falt_autorizadas'] = n_aut
+    cf['qtd_falt_sem_consulta'] = n_sem
+    base = len(ativas) + int(cf.get('qtd_conciliadas') or 0) + int(cf.get('qtd_divergencias') or 0)
+    cf['importadas'] = base                     # as canceladas ficam fora (contadas à parte)
+    if 'total_xml_bruto' not in cf:
+        cf['total_xml_bruto'] = cf.get('total_xml') or 0.0
+    cf['total_xml'] = round(float(cf['total_xml_bruto']) - sum(float(x.get('vnf') or 0) for x in canc), 2)
+    cf['pct_conciliado'] = round((int(cf.get('qtd_conciliadas') or 0) / base * 100) if base else 0.0, 1)
+    return cf
+
+
+def conferencia(sped, xml_paths, tol=0.02, situ=None):
     idx = sped.get('entradas_index', {})
     empresa_cnpj = re.sub(r'\D', '', (sped.get('empresa', {}).get('cnpj') or ''))
     faltantes, divergencias, conciliadas = [], [], []
@@ -913,10 +970,13 @@ def conferencia(sped, xml_paths, tol=0.02):
     saidas = []               # notas de saída encontradas na pasta (não entram aqui)
     outra_empresa = []        # notas de entrada cujo DESTINATÁRIO não é a empresa do SPED
     chaves_com_xml = set()    # toda chave de entrada válida encontrada na pasta de XMLs
+    cancel_eventos = set()    # chaves com evento de cancelamento (ou resumo cancelado) na pasta
     for p in xml_paths:
         x = parse_xml(p)
         if not x['is_nota']:
             ignorados_evento += 1
+            if x.get('canc_evento'):
+                cancel_eventos.add(x['chave'])
             continue
         # entrada = modelo 55 emitido por terceiro; saída = NFC-e (65) ou emitido pela própria empresa
         eh_saida = (x['modelo'] == '65') or (empresa_cnpj and x['cnpj'] == empresa_cnpj)
@@ -956,7 +1016,7 @@ def conferencia(sped, xml_paths, tol=0.02):
                 'data': dados.get('dt', ''), 'vl': dados.get('vl', 0.0),
             })
     sped_sem_xml.sort(key=lambda r: (r['data'] or '', r['nnf'] or ''))
-    return {
+    cf = {
         'empresa': sped.get('empresa', {}),
         'importadas': importadas,
         'qtd_conciliadas': len(conciliadas),
@@ -977,6 +1037,8 @@ def conferencia(sped, xml_paths, tol=0.02):
         'pct_conciliado': round((len(conciliadas) / importadas * 100) if importadas else 0.0, 1),
         'compras_cfop': sped.get('compras_cfop', []),
     }
+    cf['cancel_eventos'] = sorted(cancel_eventos)
+    return aplicar_situacao_faltantes(cf, situ)
 
 # --------------------------------------------------------------------------- #
 # Logo + componentes visuais
@@ -1093,7 +1155,7 @@ table.pend td.chave{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:
 .alerta-oe-s{font-size:12.5px;color:#8a3a42;line-height:1.5;margin-bottom:10px}
 .alerta-oe-l{margin:0;padding-left:20px;font-size:12.5px;color:#7a2e35;line-height:1.7}
 .tag{padding:3px 9px;border-radius:999px;font-size:10.5px;font-weight:700;white-space:nowrap}
-.tag.f{background:rgba(226,61,76,.14);color:var(--neg)}.tag.d{background:rgba(212,113,26,.16);color:var(--warn)}
+.tag.f{background:rgba(226,61,76,.14);color:var(--neg)}.tag.d{background:rgba(212,113,26,.16);color:var(--warn)}.tag.c{background:#e2e8f0;color:#475569}
 .tag.custo{background:rgba(14,164,114,.14);color:var(--pos)}.tag.desp{background:rgba(212,113,26,.16);color:var(--warn)}
 .tag.imob{background:rgba(58,123,213,.14);color:#3a7bd5}.tag.na{background:#eef1f7;color:var(--ink2)}
 .emptyok{padding:22px;text-align:center;color:var(--pos);font-weight:600}
@@ -2155,7 +2217,7 @@ def _tabela_pendencias_paginada(faltantes, divergencias, campo_nome_chave, vazio
     visualizador de SPED (que caiu de 8,4s pra 0,17s com essa técnica)."""
     linhas = [
         [ 'Faltante', x.get('data') or '—', x['nnf'], (x[campo_nome_chave] or '')[:40],
-          x['chave'], _brl(x['vnf']), '—', 'não escriturada' ]
+          x['chave'], _brl(x['vnf']), '—', 'não escriturada' + (' (autorizada)' if x.get('sit') == 'autorizada' else '') ]
         for x in faltantes
     ] + [
         [ 'Divergência', x.get('data') or '—', x['nnf'], (x[campo_nome_chave] or '')[:40],
@@ -2330,6 +2392,30 @@ def gerar_conferencia_html(cf, compras_cfop=None, cliente=False):
         descarte.append(f'{cf["qtd_saidas"]} nota(s) de saída (NFC-e/próprias) — não entram na conferência de entradas')
     descarte_html = ('<div class="descarte">Ignorados nesta conferência: ' + ' · '.join(descarte) + '.</div>') if descarte else ''
 
+    # faltantes canceladas/denegadas na SEFAZ: não vão para o SPED (separadas das faltantes)
+    canc = cf.get('faltantes_canceladas') or []
+    n_aut, n_sem = int(cf.get('qtd_falt_autorizadas') or 0), int(cf.get('qtd_falt_sem_consulta') or 0)
+    canc_html = ''
+    if canc:
+        linhas_c = ''.join(
+            f'<tr><td><span class="tag c">{"Denegada" if x.get("sit") == "denegada" else "Cancelada"}</span></td><td>{_esc(x.get("data") or "—")}</td>'
+            f'<td>{_esc(x.get("nnf"))}</td><td>{_esc((x.get("fornecedor") or "")[:40])}</td><td class="chave">{_esc(x.get("chave"))}</td>'
+            f'<td>R$ {_brl(x.get("vnf") or 0)}</td><td>{_esc(x.get("sit_fonte") or "")}{(" · " + _esc(x["sit_quando"][8:10] + "/" + x["sit_quando"][5:7] + "/" + x["sit_quando"][:4])) if len(x.get("sit_quando") or "") >= 10 else ""}</td></tr>'
+            for x in sorted(canc, key=lambda x: (x.get('data') or '', x.get('nnf') or '')))
+        canc_html = (f'<div class="card sec canc-card" style="animation-delay:.12s"><h3><span class="dot" style="background:#64748b"></span>'
+                     f'Faltantes canceladas na SEFAZ · {len(canc)} nota(s) · R$ {_brl(sum(float(x.get("vnf") or 0) for x in canc))}</h3>'
+                     '<div class="descarte" style="margin:4px 0 10px">Estas notas não estão no SPED e estão canceladas (ou denegadas) na SEFAZ: '
+                     'não se escrituram — nota cancelada não tem validade e não dá direito a crédito. Por isso saíram das faltantes.</div>'
+                     '<table class="pend"><thead><tr><th>Situação</th><th>Data</th><th>NF-e</th><th>Fornecedor</th><th>Chave de acesso (44 dígitos)</th>'
+                     f'<th>Valor XML</th><th>Fonte</th></tr></thead><tbody>{linhas_c}</tbody></table></div>')
+    if (canc or n_aut or n_sem) and not cliente:
+        partes = [f'{n_aut} autorizada(s) na SEFAZ'] if n_aut else []
+        if canc:
+            partes.append(f'{len(canc)} cancelada(s)/denegada(s) (separadas abaixo)')
+        if n_sem:
+            partes.append(f'{n_sem} sem consulta na SEFAZ')
+        canc_html = (f'<div class="descarte">Situação das notas que não estão no SPED: {" · ".join(partes)}.</div>') + canc_html
+
     # ALERTA: XMLs de entrada cujo destinatário não é a empresa do SPED importado (pasta errada/mesclada)
     alerta_outra_html = ''
     if cf.get('qtd_outra_empresa'):
@@ -2365,9 +2451,11 @@ def gerar_conferencia_html(cf, compras_cfop=None, cliente=False):
     <div class="cstat ok"><div class="v cnt" data-t="{cf['qtd_conciliadas']}" data-int="1">0</div><div class="l">Conciliadas (valor bate)</div></div>
     <div class="cstat f"><div class="v cnt" data-t="{cf['qtd_faltantes']}" data-int="1">0</div><div class="l">Faltantes no SPED</div></div>
     <div class="cstat d"><div class="v cnt" data-t="{cf['qtd_divergencias']}" data-int="1">0</div><div class="l">Divergência de valor</div></div>
+    {f'<div class="cstat t"><div class="v cnt" data-t="{len(canc)}" data-int="1">0</div><div class="l">Faltantes canceladas na SEFAZ</div></div>' if canc else ''}
     {'' if cliente else f'<div class="cstat f"><div class="v cnt" data-t="{cf.get("qtd_sped_sem_xml",0)}" data-int="1">0</div><div class="l">No SPED sem XML</div></div>'}
   </div>
   {descarte_html}
+  {canc_html}
   <div class="grid2">
     <div class="card sec" style="animation-delay:.15s"><h3><span class="dot"></span>Status da conferência</h3>
       <div class="donut-row"><div class="donut"><svg width="180" height="180" viewBox="0 0 180 180">
@@ -3119,6 +3207,22 @@ def main(argv):
     # "situacao-sefaz" — Corretor: situação na SEFAZ (autorizada/cancelada/denegada) das NF-e/NFC-e/CT-e de ENTRADA do SPED.
     # Uso: situacao-sefaz <pfx> --senha S --sped ARQ.txt --cache situacoes.json [--progresso P] --json saida.json
     # O cache guarda cada chave; cancelada/denegada é definitivo, autorizada é consultada de novo depois de 12 h.
+    if modo == 'conferencia-reler':
+        # refaz o resultado da conferência de entradas já calculada (JSON) com a situação na SEFAZ das faltantes
+        # (sem ler os XMLs de novo)
+        args = argv[1:]
+
+        def opt(name, default=None):
+            return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
+        with open(opt('--entrada'), encoding='utf-8') as fh:
+            cf = json.load(fh)
+        aplicar_situacao_faltantes(cf, _ler_situ(opt('--situacao')))
+        if '--json' in args:
+            _out(opt('--json', 'conf.json'), json.dumps(cf, ensure_ascii=False))
+        if '--html' in args:
+            _out(opt('--html', 'conf.html'), gerar_conferencia_html(cf, cf.get('compras_cfop'), cliente='--cliente' in args))
+        return 0
+
     if modo == 'situacao-sefaz':
         import nfe_chave as _nc
         import manifestacao as _mf
@@ -3131,8 +3235,15 @@ def main(argv):
             return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
         saida, cache_p, prog = opts('--json', 'situacao.json'), opts('--cache'), opts('--progresso')
         try:
-            texto, _enc = _ler_sped(opts('--sped'))
-            if opts('--tipo') == 'saidas':     # notas emitidas pela empresa + números que faltam e têm XML anexado
+            texto = ''
+            if opts('--chaves'):                # lista pronta (ex.: faltantes da Conferência NF-e × SPED)
+                with open(opts('--chaves'), encoding='utf-8') as fh:
+                    chaves = [c for c in json.load(fh) if re.fullmatch(r'\d{44}', str(c))]
+            else:
+                texto, _enc = _ler_sped(opts('--sped'))
+            if opts('--chaves'):
+                pass
+            elif opts('--tipo') == 'saidas':     # notas emitidas pela empresa + números que faltam e têm XML anexado
                 import saidas_sefaz as _ss
                 from xml_entradas import ler_xmls as _lx
                 _xm = _lx([opts('--xmls')])[0] if opts('--xmls') else {}
@@ -3767,7 +3878,7 @@ def main(argv):
         xml_arg = opt('--xmls')
         caminhos = [c for c in xml_arg.split(os.pathsep) if c] if xml_arg else []
         xmls = coletar_xmls(caminhos)
-        cf = conferencia(sped, xmls)
+        cf = conferencia(sped, xmls, situ=_ler_situ(opt('--situacao')))   # canceladas na SEFAZ não entram
         preparadas = []
         for falt in cf['faltantes']:
             nota = falt
@@ -3822,7 +3933,7 @@ def main(argv):
         if xml_arg:
             caminhos = [c for c in xml_arg.split(os.pathsep) if c]
         xmls = coletar_xmls(caminhos)
-        cf = conferencia(sped, xmls)
+        cf = conferencia(sped, xmls, situ=_ler_situ(opt('--situacao')))
         cf['compras_cfop'] = sped['compras_cfop']
         # empresa do Acre: DIFAL de uso e consumo e ativo, só informativo (pago por notificação, fora da EFD)
         try:

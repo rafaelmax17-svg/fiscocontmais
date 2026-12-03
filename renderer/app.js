@@ -795,7 +795,7 @@ function bindFiscal() {
     const pick = await window.fiscocont.fiscal.pickXmlsFolder();
     if (pick.canceled || !pick.path) return;
     FISCAL.confXmls = pick.path;
-    overlay(true, 'Cruzando XMLs com o SPED… (com milhares de arquivos, pode levar alguns minutos — o antivírus do Windows escaneando cada um conta mais que o processamento em si)');
+    overlay(true, 'Cruzando XMLs com o SPED e conferindo na SEFAZ se as faltantes estão canceladas… (com milhares de arquivos, pode levar alguns minutos)');
     const res = await window.fiscocont.fiscal.conferencia(FISCAL.confSped, pick.path);
     overlay(false);
     if (res.error) { toast(res.error, true); return; }
@@ -804,7 +804,8 @@ function bindFiscal() {
     fr.hidden = false; $('#confEmpty').hidden = true;
     $('#btnConfHtml').disabled = false; $('#btnConfPdf').disabled = false; $('#btnConfCliente').disabled = false; $('#btnConfXlsx').disabled = false;
     const r = res.resumo || {};
-    toast(`Conferência: ${r.importadas || 0} notas · ${r.faltantes || 0} faltante(s) · ${r.divergencias || 0} divergência(s)`);
+    toast(`Conferência: ${r.importadas || 0} notas · ${r.faltantes || 0} faltante(s)${r.canceladas ? ` · ${r.canceladas} faltante(s) cancelada(s) na SEFAZ` : ''} · ${r.divergencias || 0} divergência(s)`);
+    if (r.sefazErro) toast(`Não consegui conferir na SEFAZ se as faltantes estão canceladas: ${r.sefazErro}`, true);
     const btnFalt = $('#btnConfNotasFaltantes');
     btnFalt.hidden = !(r.faltantes > 0);
     btnFalt.disabled = !(r.faltantes > 0);

@@ -50,15 +50,19 @@ public static class RB {
   [StructLayout(LayoutKind.Explicit)] public struct INPUTU { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTU u; }
 
-  public class Jan { public IntPtr H; public string Titulo; public uint Pid; }
+  public class Jan { public IntPtr H; public string Titulo; public uint Pid; public long Area; }
+  // janelas visíveis; sem título só as grandes (o AppController pode desenhar o título dentro da imagem)
   public static List<Jan> Janelas() {
     var l = new List<Jan>();
     EnumWindows((h, p) => {
       if (!IsWindowVisible(h)) return true;
       var sb = new StringBuilder(512); GetWindowText(h, sb, 512);
-      string t = sb.ToString(); if (t.Length == 0) return true;
+      string t = sb.ToString();
+      RECT r; GetWindowRect(h, out r);
+      long area = (long)Math.Max(0, r.R - r.L) * Math.Max(0, r.B - r.T);
+      if (t.Length == 0 && area < 300L * 200L) return true;
       uint pid; GetWindowThreadProcessId(h, out pid);
-      l.Add(new Jan { H = h, Titulo = t, Pid = pid });
+      l.Add(new Jan { H = h, Titulo = t, Pid = pid, Area = area });
       return true;
     }, IntPtr.Zero);
     return l;
@@ -195,12 +199,38 @@ function Tem([string]$tela, [string]$s) { return (Norm $tela).Contains((Norm $s)
 
 # ---------------------------------------------------------------- janela do Domínio
 $script:dom = $null
+function SemAcento([string]$s) {
+  $d = ([string]$s).Normalize([Text.NormalizationForm]::FormD)
+  $sb = New-Object Text.StringBuilder
+  foreach ($c in $d.ToCharArray()) { if ([Globalization.CharUnicodeInfo]::GetUnicodeCategory($c) -ne [Globalization.UnicodeCategory]::NonSpacingMark) { [void]$sb.Append($c) } }
+  return $sb.ToString().ToUpperInvariant()
+}
+function NomeProc([uint32]$id) {
+  try { $pr = Get-Process -Id $id -ErrorAction Stop; $c = ''; try { $c = [string]$pr.Path } catch {}; return ($pr.ProcessName + ' ' + $c).ToLowerInvariant() } catch { return '' }
+}
+# A janela do Domínio: no AppController (GraphOn) o título pode vir com prefixo ou sem acento, então procura "ESCRITA FISCAL"
+# em qualquer parte do título (sem acento), preferindo as janelas do appcontroller/dominio e descartando navegadores e o FiscoCont+.
+$script:janelasVistas = @()
 function AchaDominio() {
-  $js = [RB]::Janelas()
-  $p = $js | Where-Object { $_.Titulo -match 'Escrita Fiscal' -and $_.Titulo -match '^Dom' } | Select-Object -First 1
-  if (-not $p) { return $null }
+  $js = @([RB]::Janelas())
+  $cands = @()
+  foreach ($j in $js) {
+    $t = SemAcento $j.Titulo
+    $pn = NomeProc $j.Pid
+    if ($pn -match '^(chrome|msedge|firefox|opera|brave|iexplore|fiscocont|explorer|code|winword|excel)') { continue }
+    $nota = 0
+    if ($t -match 'ESCRITA\s*FISCAL') { $nota += 10 }
+    if ($t -match 'DOMINIO') { $nota += 3 }
+    if ($pn -match 'appcontroller|graphon|dominio') { $nota += 5 }
+    if ($nota -ge 5) { $cands += [pscustomobject]@{ j = $j; nota = $nota; area = $j.Area } }
+  }
+  if (-not $cands.Count) {
+    $script:janelasVistas = @($js | ForEach-Object { '{0} [{1}]' -f $(if ($_.Titulo) { $_.Titulo } else { '(sem título)' }), ((NomeProc $_.Pid) -split ' ')[0] } | Select-Object -First 25)
+    return $null
+  }
+  $p = ($cands | Sort-Object -Property @{ Expression = 'nota'; Descending = $true }, @{ Expression = 'area'; Descending = $true } | Select-Object -First 1).j
   # se a tela de lançamentos vier como janela própria, é ela que se lê; senão, a janela do Domínio (a tela fica dentro)
-  $d = $js | Where-Object { $_.Pid -eq $p.Pid -and $_.Titulo -match 'Estaduais' } | Select-Object -First 1
+  $d = $js | Where-Object { $_.Pid -eq $p.Pid -and (SemAcento $_.Titulo) -match 'ESTADUAIS' } | Select-Object -First 1
   return @{ principal = $p.H; tela = $(if ($d) { $d.H } else { $p.H }); pid = $p.Pid }
 }
 function NaFrente() { return ([RB]::PidDaFrente() -eq $script:dom.pid) }
@@ -220,7 +250,7 @@ function Descartar() {
 
 # ---------------------------------------------------------------- início
 $script:dom = AchaDominio
-if (-not $script:dom) { Ev @{ tipo = 'erro'; erro = 'Não encontrei o Domínio Escrita Fiscal aberto neste computador.' }; exit 2 }
+if (-not $script:dom) { Ev @{ tipo = 'erro'; erro = 'Não encontrei a janela do Domínio Escrita Fiscal neste computador.'; tela = ('Janelas abertas: ' + ($script:janelasVistas -join ' | ')) }; exit 2 }
 if (-not [RB]::Frente($script:dom.principal)) {
   Start-Sleep -Milliseconds 600
   if (-not (NaFrente)) { [void][RB]::Frente($script:dom.principal) }

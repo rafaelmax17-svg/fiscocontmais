@@ -5300,25 +5300,55 @@ ipcMain.handle('fiscal:documentos', async (_evt, spedPath) => {
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
-ipcMain.handle('fiscal:conferencia', async (_evt, { spedPath, xmlsPath }) => {
+ipcMain.handle('fiscal:conferencia', async (evt, { spedPath, xmlsPath }) => {
   if (!spedPath || !xmlsPath) return { error: 'Selecione o SPED e a pasta de XMLs.' };
   const htmlOut = path.join(os.tmpdir(), `fc_conf_${Date.now()}.html`);
   const jsonOut = path.join(os.tmpdir(), `fc_conf_${Date.now()}.json`);
   try {
-    await runFiscal(['conferencia', spedPath, '--xmls', xmlsPath, '--json', jsonOut, '--html', htmlOut], htmlOut);
+    await runFiscal(['conferencia', spedPath, '--xmls', xmlsPath, '--json', jsonOut, '--html', htmlOut, '--situacao', _situCachePath()], htmlOut);
+    let j = null;
+    try { j = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); } catch (_) {}
+    // das faltantes no SPED, quais estão canceladas na SEFAZ (consulta pela chave, com o certificado digital)
+    let sefaz = null;
+    const pend = (j && j.faltantes || []).filter((x) => x.sit !== 'autorizada').map((x) => x.chave).filter((c) => /^\d{44}$/.test(c));
+    if (pend.length) {
+      sefaz = await _situacaoDasChaves(evt, String((j.empresa || {}).cnpj || ''), pend);
+      if (!sefaz.error) {
+        await runFiscal(['conferencia-reler', '--entrada', jsonOut, '--situacao', _situCachePath(), '--json', jsonOut, '--html', htmlOut], htmlOut);
+        try { j = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); } catch (_) {}
+      }
+    }
     const html = fs.readFileSync(htmlOut, 'utf-8');
     let resumo = {};
-    try {
-      const j = JSON.parse(fs.readFileSync(jsonOut, 'utf-8'));
-      resumo = { importadas: j.importadas, conciliadas: j.qtd_conciliadas, faltantes: j.qtd_faltantes, divergencias: j.qtd_divergencias };
+    if (j) {
+      resumo = { importadas: j.importadas, conciliadas: j.qtd_conciliadas, faltantes: j.qtd_faltantes, divergencias: j.qtd_divergencias,
+        canceladas: j.qtd_falt_canceladas || 0, semConsulta: j.qtd_falt_sem_consulta || 0 };
       empresaConf = (j.empresa && j.empresa.empresa) || '';
-    } catch (_) {}
+    }
+    if (sefaz && sefaz.error) resumo.sefazErro = sefaz.error;
     if (lastConfJson && lastConfJson !== jsonOut) fs.unlink(lastConfJson, () => {});
     lastConfJson = fs.existsSync(jsonOut) ? jsonOut : null;     // guardado para o "Exportar Excel"
     fs.unlink(htmlOut, () => {});
     return { ok: true, html, resumo };
   } catch (e) { return { error: String(e.message || e) }; }
 });
+// situação na SEFAZ de uma lista de chaves (NfeConsultaProtocolo pela autorizadora), guardada no mesmo cache do Corretor
+async function _situacaoDasChaves(evt, cnpj, chaves) {
+  const cert = _certParaSefaz(String(cnpj || '').replace(/\D/g, ''));
+  if (cert.error) return { error: cert.error };
+  const lista = path.join(os.tmpdir(), `fc_situ_ch_${Date.now()}.json`);
+  fs.writeFileSync(lista, JSON.stringify(chaves));
+  try {
+    for (let volta = 0; volta < 40; volta++) {          // em partes de 150 chaves (cada processo do núcleo tem limite de tempo)
+      const saida = path.join(os.tmpdir(), `fc_situ_${Date.now()}_${volta}.json`);
+      await runFiscal(['situacao-sefaz', cert.pfxPath, '--senha', cert.senha, '--chaves', lista, '--cache', _situCachePath(), '--max', '150', '--json', saida], saida);
+      const r = JSON.parse(fs.readFileSync(saida, 'utf-8')); fs.unlink(saida, () => {});
+      if (r.erro) return { error: r.erro };
+      if (!r.restam) return { ok: true, ...r, certificado: cert.nome };
+    }
+    return { ok: true };
+  } finally { fs.unlink(lista, () => {}); }
+}
 
 // Conferência NF-e × SPED em Excel (para o cliente): abas "Faltantes no SPED" e "Divergência de valor"
 let lastConfJson = null; let empresaConf = '';
@@ -5358,7 +5388,7 @@ ipcMain.handle('fiscal:prepararInclusao', async (_evt, { spedPath, xmlsPath }) =
   if (!spedPath || !xmlsPath) return { error: 'Selecione o SPED e a pasta de XMLs.' };
   const jsonOut = path.join(os.tmpdir(), `fc_prep_${Date.now()}.json`);
   try {
-    await runFiscal(['preparar-inclusao', spedPath, '--xmls', xmlsPath, '--json', jsonOut], jsonOut);
+    await runFiscal(['preparar-inclusao', spedPath, '--xmls', xmlsPath, '--json', jsonOut, '--situacao', _situCachePath()], jsonOut);
     const dados = JSON.parse(fs.readFileSync(jsonOut, 'utf-8'));
     fs.unlink(jsonOut, () => {});
     return { ok: true, ...dados };
@@ -5533,7 +5563,7 @@ ipcMain.handle('fiscal:export', async (_evt, { fmt, payload }) => {
     else if (kind === 'corretor') await runFiscal(['corrigir', spedPath, '--saida', path.join(os.tmpdir(), `fc_corr_sped_${Date.now()}.txt`), '--html', htmlTmp], htmlTmp);
     else if (kind === 'lmc') await runFiscal(['substituir-lmc', spedPath, '--com-lmc', comLmcPath, '--saida', path.join(os.tmpdir(), `fc_lmc_sped_${Date.now()}.txt`), '--html', htmlTmp], htmlTmp);
     else if (kind === 'icmsCredito') await runFiscal(['icms-credito', spedPath, '--xmls', xmlsPath, '--html', htmlTmp], htmlTmp);
-    else await runFiscal(['conferencia', spedPath, '--xmls', xmlsPath, '--html', htmlTmp, ...clienteArgs], htmlTmp);
+    else await runFiscal(['conferencia', spedPath, '--xmls', xmlsPath, '--html', htmlTmp, '--situacao', _situCachePath(), ...clienteArgs], htmlTmp);
   } catch (e) { return { error: String(e.message || e) }; }
 
   const save = await dialog.showSaveDialog(mainWindow, {

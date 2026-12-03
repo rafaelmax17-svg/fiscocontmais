@@ -674,7 +674,7 @@
       }
       let aviso = '';
       if (teste && q.conferido) aviso = '✓ Teste concluído: o sistema preencheu o primeiro DARE, conferiu as duas abas e cancelou o registro (nada foi gravado). Pode lançar e gravar.';
-      else if (q.erro) aviso = `${nG ? `${nG} DARE(s) gravado(s). ` : ''}O lançamento parou: ${e(q.erro)}`;
+      else if (q.erro) aviso = `${nG ? `${nG} DARE(s) gravado(s). ` : ''}O lançamento parou: ${e(q.erro)}${q.tela ? `<details style="margin-top:6px"><summary style="cursor:pointer">detalhes (o que o sistema viu)</summary><small style="white-space:pre-wrap;display:block;max-height:160px;overflow:auto">${e(q.tela)}</small></details>` : ''}`;
       else aviso = `✓ ${nG} DARE(s) gravado(s) no Domínio.`;
       if ((q.duvida || []).length) aviso += ` Confira no Domínio o DARE ${e(q.duvida.join(', '))}: o Gravar foi feito, mas a tela não confirmou.`;
       if ((q.falhaMarca || []).length) aviso += ' (A marcação na nuvem falhou para alguns DAREs; ficou só neste computador.)';
