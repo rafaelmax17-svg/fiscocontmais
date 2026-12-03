@@ -143,6 +143,14 @@ def ler_saidas(cfg, cnpj):
             canc.add(_tag(t, 'chNFe'))
     for v in idx.values():
         v['cancelada'] = v['chave'] in canc
+    # zip da pasta do cliente (pode ser de outra empresa com o mesmo nome — matriz × filial): o mês só conta se houver nota
+    # emitida por este CNPJ nele
+    tem = {(m_, (v.get('data') or '')[:7]) for (m_, _s, _n), v in idx.items()}
+    for c in cfg or []:
+        k = (str(c.get('mod')), c.get('comp'))
+        if c.get('exigeNotas') and k in cob and k not in tem \
+                and not any(x.get('completo') and not x.get('exigeNotas') and (str(x.get('mod')), x.get('comp')) == k for x in cfg):
+            cob.discard(k)
     return idx, cob, lidos
 
 

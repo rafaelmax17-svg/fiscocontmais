@@ -3691,7 +3691,9 @@ function _inutSaidas(cnpj, nome, anos) {
         if (!d || !fs.existsSync(d)) continue;
         for (const [rot, mod] of [['NFe Saidas', '55'], ['NFC-e Saidas', '65']]) {
           const z = path.join(d, `${rot} ${mm}${a} - XML.zip`);
-          if (fs.existsSync(z)) out.push({ mod, comp: `${a}-${mm}`, completo: true, caminhos: [z] });
+          // zip da pasta do cliente: matriz e filiais podem dividir a mesma pasta (mesmo nome) — só vale como mês conferido
+          // se tiver nota emitida por ESTE CNPJ no mês (o Python confere)
+          if (fs.existsSync(z)) out.push({ mod, comp: `${a}-${mm}`, completo: true, exigeNotas: true, caminhos: [z] });
         }
       }
     }
