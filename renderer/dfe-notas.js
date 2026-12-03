@@ -215,7 +215,7 @@
         <td><span class="dfe-uf ${m.uf === 'RO' ? 'ro' : ''}">${e(m.uf || '?')}</span></td>
         <td>${celEntrada(en.nfe, 'nfe')}</td><td>${celEntrada(en.cte, 'cte')}</td><td>${celSaida(sa.nfe, m.uf)}</td><td>${celSaida(sa.nfce, m.uf)}</td></tr>`;
     }).join('') || '';
-    q('#dfePasta').innerHTML = `Onde salva: na pasta de cada empresa em <b>Fiscal - Lucro Presumido · Lucro Real · Simples Nacional</b> › empresa › <b>Relatórios › AAAA › mês</b>, em zips por tipo (ex.: <b>NFe Entradas 102026 - XML.zip</b> e <b>- PDF.zip</b>) e o Relatório DF-e.`
+    q('#dfePasta').innerHTML = `Onde salva: na pasta de cada empresa em <b>Fiscal - Lucro Presumido · Lucro Real · Simples Nacional</b> › empresa › <b>Relatórios › AAAA › mês</b>, em zips por tipo (ex.: <b>NFe Entradas 102026 - XML.zip</b> e <b>- PDF.zip</b>) e o Relatório DF-e. Filial com a mesma pasta da matriz: arquivos com <b>- FILIAL 0002</b> no nome.`
       + (X.pasta ? ` Empresa sem pasta encontrada: <b>Notas Automáticas</b> (${e(X.pasta)}) › MM-AAAA › empresa.` : '')
       + (X.drive === false ? ' <b style="color:#b42323">O drive G: não está disponível neste computador.</b>' : '');
   }

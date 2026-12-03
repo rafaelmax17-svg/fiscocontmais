@@ -1951,6 +1951,10 @@ function _dfeTrabalho() { const d = path.join(app.getPath('userData'), 'DF-e tra
 function _cliDe(e) { try { return pastaCliente.achar({ nome: e.nome || e.razaoSocial, cnpj: e.cnpj }); } catch (_) { return null; } }
 function _dfeBaseDe(e, pasta) { return _cliDe(e) ? _dfeTrabalho() : pasta; }
 const ROT_ZIP = { 'NF-e Entradas': 'NFe Entradas', 'NF-e Saídas': 'NFe Saidas', 'NFC-e Saídas': 'NFC-e Saidas', 'CT-e Entradas': 'CT-e Entradas', 'NFS-e': 'NFS-e' };
+// matriz e filial com a mesma razão social caem na MESMA pasta do cliente: os arquivos da filial levam " - FILIAL 0002"
+// no nome (a matriz fica como sempre). Zips de antes, que podem ter as duas misturadas, são filtrados pelo CNPJ.
+const _sufFilial = (cnpj) => { const c = String(cnpj || '').replace(/\D/g, ''); return c.length === 14 && c.slice(8, 12) !== '0001' ? ` - FILIAL ${c.slice(8, 12)}` : ''; };
+const _zipCli = (dCli, rot, m, a, k, cnpj) => path.join(dCli, `${rot} ${m}${a}${_sufFilial(cnpj)} - ${k}.zip`);
 // zips do(s) mês(es) na pasta do cliente · base/<MM-AAAA>/<nomePasta>/<tipo>/{XML,PDF} · extras: [{copiar, para}]
 async function _publicarCliente(e, base, meses, nomePasta, extras = []) {
   const cli = _cliDe(e);
@@ -1967,7 +1971,7 @@ async function _publicarCliente(e, base, meses, nomePasta, extras = []) {
     for (const [sub, rot] of Object.entries(ROT_ZIP)) {
       for (const k of ['XML', 'PDF']) {
         const o = path.join(dEmp, sub, k);
-        if (fs.existsSync(o)) lista.push({ origem: o, zip: path.join(dCli, `${rot} ${m}${a} - ${k}.zip`) });
+        if (fs.existsSync(o)) lista.push({ origem: o, zip: _zipCli(dCli, rot, m, a, k, e.cnpj), cnpj: e.cnpj, sub });
       }
     }
   }
@@ -1994,8 +1998,11 @@ async function _hidratarCliente(e, base, meses, nomePasta) {
     const dCli = pastaCliente.pastaMes(cli.dir, a, m, false);
     if (!dCli || !fs.existsSync(dCli)) continue;
     for (const [sub, rot] of Object.entries(ROT_ZIP)) for (const k of ['XML', 'PDF']) {
-      const z = path.join(dCli, `${rot} ${m}${a} - ${k}.zip`);
-      if (fs.existsSync(z)) lista.push({ hidratar: z, destino: path.join(base, `${m}-${a}`, nomePasta, sub, k) });
+      const z = _zipCli(dCli, rot, m, a, k, e.cnpj);
+      // filial sem zip próprio ainda: o zip antigo (sem o sufixo) pode ter notas dela, misturadas com as da matriz
+      const zAnt = path.join(dCli, `${rot} ${m}${a} - ${k}.zip`);
+      const usar = fs.existsSync(z) ? z : (_sufFilial(e.cnpj) && fs.existsSync(zAnt) ? zAnt : '');
+      if (usar) lista.push({ hidratar: usar, destino: path.join(base, `${m}-${a}`, nomePasta, sub, k), cnpj: e.cnpj, sub });
     }
   }
   if (!lista.length) return 0;
@@ -2148,7 +2155,7 @@ ipcMain.handle('dfe:relatorio', (_evt, { ids, competencias, pdf } = {}) => _mod(
         const [ra, rm] = c.split('-');
         const cli = base !== pasta ? _cliDe(e) : null;
         const dCli = cli ? pastaCliente.pastaMes(cli.dir, ra, rm, true) : null;
-        const pub = dCli ? path.join(dCli, `Relatório DF-e ${rm}${ra}.html`) : '';
+        const pub = dCli ? path.join(dCli, `Relatório DF-e ${rm}${ra}${_sufFilial(e.cnpj)}.html`) : '';
         if (dCli) await _hidratarCliente(e, base, [c], _dfeNomePasta(e.nome));
         await runFiscal(['dfe-relatorio', '--pasta', base, '--empresa', e.nome, '--cnpj', e.cnpj, '--competencia', c, '--pdf', pdf ? '1' : '0',
           ...(pub ? ['--publico', pub] : []), '--json', out], out);
@@ -3690,7 +3697,8 @@ function _inutSaidas(cnpj, nome, anos) {
         try { d = pastaCliente.pastaMes(cli.dir, a, mm, false); } catch (_) { d = null; }
         if (!d || !fs.existsSync(d)) continue;
         for (const [rot, mod] of [['NFe Saidas', '55'], ['NFC-e Saidas', '65']]) {
-          const z = path.join(d, `${rot} ${mm}${a} - XML.zip`);
+          let z = _zipCli(d, rot, mm, a, 'XML', cnpj);
+          if (!fs.existsSync(z) && _sufFilial(cnpj)) z = path.join(d, `${rot} ${mm}${a} - XML.zip`);   // zip antigo, de antes da separação
           // zip da pasta do cliente: matriz e filiais podem dividir a mesma pasta (mesmo nome) — só vale como mês conferido
           // se tiver nota emitida por ESTE CNPJ no mês (o Python confere)
           if (fs.existsSync(z)) out.push({ mod, comp: `${a}-${mm}`, completo: true, exigeNotas: true, caminhos: [z] });

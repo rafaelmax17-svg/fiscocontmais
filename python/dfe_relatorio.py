@@ -101,7 +101,10 @@ def _pdf(tipo, xml_txt, destino, cancelada):
         danfe.gerar_pdf(xml_txt, destino, tarja='CANCELADA' if cancelada else '')
 
 
-def coletar(pasta_emp, pdf=True, progresso=None):
+def coletar(pasta_emp, pdf=True, progresso=None, cnpj=''):
+    # matriz e filial com a mesma razão social podem ter juntado as notas na mesma pasta: com o CNPJ, só as deste
+    from publicar_zip import _nota
+    cnpj = re.sub(r'\D', '', cnpj or '')
     grupos, pdfs, pdf_erros, total_xml = [], 0, [], 0
     for gid, nome, tipo in GRUPOS:
         pasta_xml = os.path.join(pasta_emp, nome, 'XML')
@@ -115,6 +118,8 @@ def coletar(pasta_emp, pdf=True, progresso=None):
                     with open(caminho, encoding='utf-8', errors='replace') as fh:
                         txt = fh.read()
                 except OSError:
+                    continue
+                if len(cnpj) == 14 and _nota(txt, cnpj, nome)[1] is False:
                     continue
                 d = _ler_cte(txt) if tipo == 'cte' else _ler_nfe(txt)
                 if not d:
@@ -198,7 +203,7 @@ def gerar(base, empresa, cnpj, competencia, pdf=True, progresso=None, publico=No
     pasta_emp = os.path.join(base, f'{m}-{a}', nc._limpa_nome(empresa))
     if not os.path.isdir(pasta_emp):
         return {'erro': f'Ainda não há notas baixadas de {m}/{a} para esta empresa.'}
-    grupos, pdfs, pdf_erros, total = coletar(pasta_emp, pdf, progresso)
+    grupos, pdfs, pdf_erros, total = coletar(pasta_emp, pdf, progresso, cnpj)
     if tipos:                          # os outros tipos ficam vazios (a página conta com os 4 grupos, cores fixas)
         grupos = [g if g['id'] in tipos else dict(g, docs=[]) for g in grupos]
         total = sum(len(g['docs']) for g in grupos)
