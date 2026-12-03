@@ -375,6 +375,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
     macaAnalisar: (params) => ipcRenderer.invoke('admin:macaAnalisar', params),
     macaAplicar: (params) => ipcRenderer.invoke('admin:macaAplicar', params),
     tudoAnalisar: (params) => ipcRenderer.invoke('admin:tudoAnalisar', params),
+    tudoRelatorio: (o) => ipcRenderer.invoke('admin:tudoRelatorio', o),
     tudoAplicar: (params) => ipcRenderer.invoke('admin:tudoAplicar', params),
     onCorrProgresso: (cb) => { ipcRenderer.removeAllListeners('corr:progresso'); ipcRenderer.on('corr:progresso', (_e, d) => cb(d)); },
     ncmPdf: (ncm) => ipcRenderer.invoke('admin:ncmPdf', { ncm }),

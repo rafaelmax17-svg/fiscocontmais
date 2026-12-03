@@ -252,7 +252,7 @@ def analisar(sped, xml_dir, permitidas=None):
         etapas_novas.append(ssf.etapa(corr, _SITU['itens'], xmls))
     _P('CST × CFOP × ICMS')
     if pode('cstcf'):
-        etapas_novas.append(ccf.etapa(corr))
+        etapas_novas.append(ccf.etapa(corr, xmls))
     _P('DARE × ajustes')
     if pode('dareaj'):
         etapas_novas.append(dja.etapa(corr, _DARES['dados']))

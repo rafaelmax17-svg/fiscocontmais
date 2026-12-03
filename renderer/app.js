@@ -2212,6 +2212,32 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
           <td>${sel(l)}</td><td>${temItens(l) ? `<a class="td-lk" data-li="${esc(k)}">${TD.lAberta.has(k) ? (l.nfs ? 'fechar notas' : 'fechar itens') : (l.nfs ? 'ver notas' : 'ver itens')}</a>` : ''}</td></tr>${itens(l)}`; }).join('')}
         </tbody></table>${L.length > lim ? `<button class="act inv-export td-mais" data-g="${esc(g.id)}">Mostrar mais (${L.length - lim})</button>` : ''}</div>`;
     }
+    // relatório de uma conferência: cada linha com a nota, o detalhe e os produtos (itens do SPED ou do XML)
+    function tdRelatorioHtml(et) {
+      const an = TD.an;
+      const brl = (v) => (v == null || v === '' ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+      const prods = (l) => {
+        const its = (l.itens && l.itens.length ? l.itens : ((l.extra || {}).itens || []));
+        if (!its.length) return '';
+        return `<table class="it"><tr><th>Código</th><th>Produto</th><th>NCM</th><th>CFOP</th><th class="v">Valor</th></tr>${its.map((i) => `<tr><td>${esc(i.cod || i.num || '')}</td><td>${esc(i.descr || i.xprod || '')}</td><td>${esc(i.ncm || '')}</td><td>${esc(i.cfop || '')}</td><td class="v">${brl(i.valor != null ? i.valor : i.vl_item)}</td></tr>`).join('')}</table>`;
+      };
+      const tot = et.grupos.reduce((a, g) => a + (g.linhas || []).length, 0);
+      return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(et.titulo)}</title><style>
+*{box-sizing:border-box}body{font-family:"Segoe UI",Arial,sans-serif;color:#1f2a5a;margin:0;padding:22px 26px;font-size:12px;background:#fff}
+h1{font-size:19px;margin:0}.s{color:#6b7280;font-size:12px;margin:3px 0 14px}.k{display:flex;gap:10px;margin-bottom:14px}.k div{border:1px solid #e5e7eb;border-radius:10px;padding:8px 12px}.k b{display:block;font-size:18px}
+h2{font-size:14px;margin:18px 0 4px}.sg{color:#6b7280;font-size:11.5px;margin-bottom:6px}
+table{width:100%;border-collapse:collapse}th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;background:#f3f4f8;padding:6px 8px}
+td{padding:6px 8px;border-top:1px solid #eef0f5;vertical-align:top}.v{text-align:right;white-space:nowrap}.d{color:#4b5563}
+.it{margin:4px 0 2px;font-size:11px}.it th{background:#fafbfd}tr.n{page-break-inside:avoid}
+</style></head><body>
+<h1>${esc(et.titulo)}</h1><div class="s">${esc(an.empresa.nome || an.arquivo || '')}${an.empresa.cnpj ? ` · CNPJ ${esc(an.empresa.cnpj)}` : ''}${an.empresa.dt_ini ? ` · período ${esc(String(an.empresa.dt_ini).replace(/^(\d{2})(\d{2})(\d{4})$/, '$1/$2/$3'))} a ${esc(String(an.empresa.dt_fin || '').replace(/^(\d{2})(\d{2})(\d{4})$/, '$1/$2/$3'))}` : ''} · gerado em ${new Date().toLocaleString('pt-BR')}</div>
+<div class="k"><div><b>${tot}</b>linha(s)</div>${et.valor ? `<div><b>${esc(et.valor)}</b>valor</div>` : ''}</div>
+<div class="sg">${esc(et.desc || '')}</div>
+${et.grupos.map((g) => `<h2>${esc(g.titulo)}</h2>${g.sugestao ? `<div class="sg">Sugestão: ${esc(g.sugestao)}</div>` : ''}
+<table><tr><th>Nota</th><th>Detalhe e produtos</th><th class="v">Valor</th></tr>
+${(g.linhas || []).map((l) => `<tr class="n"><td><b>${esc(l.nota || l.txt || '')}</b>${l.data ? `<br><span class="d">${esc(String(l.data).replace(/^(\d{2})(\d{2})(\d{4})$/, '$1/$2/$3'))}</span>` : ''}</td><td class="d">${esc(l.det || '')}${prods(l)}</td><td class="v">${l.valor == null ? (l.qtd || '') : brl(l.valor)}</td></tr>`).join('')}</table>`).join('')}
+</body></html>`;
+    }
     function tdDesenhar() {
       const box = $('#corrTudo'), an = TD.an, ct = tdContas();
       const ativas = an.etapas.filter((e) => !['zero', 'fora', 'sem_xml'].includes(e.tipo)).length;
@@ -2233,7 +2259,7 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
             <input type="checkbox" class="td-e" data-e="${e.key}"${TD.etapa[e.key] ? ' checked' : ''}${sem || e.fixo ? ' disabled' : ''}>
             <div><b>${n + 1} · ${esc(e.titulo)}</b><small>${esc(e.desc)}</small></div><div class="td-r">${esc(e.qtd)}</div><div class="td-r">${esc(e.valor || '—')}</div>
             <span class="ac7-cf ${bad[e.tipo] || ''}">${esc(e.badge)}</span>${e.grupos.length ? `<a class="td-lk" data-ab="${e.key}">${ab ? 'fechar ▴' : 'ver ▾'}</a>` : '<span></span>'}</div>
-            ${ab ? `<div class="td-det">${e.grupos.map((g) => {
+            ${ab ? `<div class="td-det"><div style="display:flex;gap:8px;justify-content:flex-end;margin:2px 0 8px"><button class="act inv-export" data-rel="pdf" data-ek="${esc(e.key)}">Gerar PDF</button><button class="act inv-export" data-rel="html" data-ek="${esc(e.key)}">Gerar HTML</button></div>${e.grupos.map((g) => {
               const gab = TD.gAberto.has(g.id), qs = (g.linhas || []).length;
               const nm = (g.linhas || []).filter((l) => TD.marc[tdK(g.id, l)]).length;
               return `<div class="td-g"><div class="td-gh"><a class="td-lk" data-g="${esc(g.id)}">${gab ? '▴' : '▾'} ${esc(g.titulo)}</a>
@@ -2251,6 +2277,13 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
       $('#tdSefazS').addEventListener('click', () => tdAbrir('saidas'));
       box.querySelectorAll('.td-e').forEach((c) => c.addEventListener('change', () => { TD.etapa[c.dataset.e] = c.checked; tdDesenhar(); }));
       box.querySelectorAll('[data-ab]').forEach((a) => a.addEventListener('click', () => { const k = a.dataset.ab; if (TD.aberto.has(k)) TD.aberto.delete(k); else TD.aberto.add(k); tdDesenhar(); }));
+      box.querySelectorAll('[data-rel]').forEach((b) => b.addEventListener('click', async () => {
+        const et = TD.an.etapas.find((x) => x.key === b.dataset.ek);
+        if (!et) return;
+        const r = await window.fiscocont.admin.tudoRelatorio({ html: tdRelatorioHtml(et), nome: `${et.titulo} - ${TD.an.empresa.nome || TD.an.arquivo || ''}`, formato: b.dataset.rel });
+        if (!r || r.cancelado) return;
+        if (r.error) toast(r.error, true); else toast(b.dataset.rel === 'pdf' ? 'PDF salvo.' : 'HTML salvo.');
+      }));
       box.querySelectorAll('[data-mt], [data-dt]').forEach((a) => a.addEventListener('click', () => {
         const id = a.dataset.mt || a.dataset.dt, on = !!a.dataset.mt;
         TD.an.etapas.forEach((e) => e.grupos.filter((g) => g.id === id).forEach((g) => (g.linhas || []).forEach((l) => { if (!l.bloqueado) TD.marc[tdK(g.id, l)] = on; })));

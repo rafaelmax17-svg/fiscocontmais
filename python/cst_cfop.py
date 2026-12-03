@@ -7,6 +7,8 @@
   • isento_com_icms (verificar): CST x40/x41/x50/x60 com ICMS no C190.
   • cfop_st_trib (verificar): CFOP de operação com ST (x.401/x.403/x.405/x.409/x.410/x.411) com CST tributado (x00/x20).
   • venda_cst60 (verificar): venda x.101/x.102 com CST x60 — mercadoria com ST já retida sai em x.405.
+Empresa do Simples (o arquivo traz CSOSN no campo CST): os códigos CSOSN ficam fora das regras.
+Produtos de cada linha: pelos C170 da nota ou, sem C170 (NF-e/NFC-e de emissão própria), pelos XMLs anexados.
 O id de cada linha é estável entre a análise e a correção: chave (ou modelo/série/número) + CST + CFOP + alíquota.
 """
 from decimal import Decimal
@@ -14,6 +16,8 @@ from decimal import Decimal
 import difal_ro as dr
 
 CFOP_ST = ('401', '403', '405', '409', '410', '411')
+CSOSN = {'101', '102', '103', '201', '202', '203', '300', '400', '500', '900'}
+CSOSN_SO = {'101', '102', '103', '201', '202', '203', '900'}       # códigos que só existem como CSOSN
 
 
 def _n(s):
@@ -47,14 +51,42 @@ def _doc_id(f):
     return ch if len(ch) == 44 else f'{f[5]}-{f[7]}-{f[8]}-{f[2]}-{f[4]}'
 
 
-def analisar_texto(texto):
+def _itens_combo(linhas, filhos, cst, cfop, p200, x):
+    """Produtos da combinação CST + CFOP da nota: pelos C170 (com o cadastro 0200) ou, sem C170 (NFC-e), pelo XML."""
+    out = []
+    for j in filhos:
+        g = linhas[j].split('|')
+        if g[1] == 'C170' and len(g) > 11 and g[10].strip() == cst and g[11].strip() == cfop:
+            out.append({'cod': g[3], 'descr': p200.get(g[3], '') or (g[4] if len(g) > 4 else ''), 'cfop': cfop,
+                        'valor': round(_n(g[7]) - _n(g[8]), 2), 'origem': 'SPED'})
+    if out or not x:
+        return out
+    its = x.get('itens') or []
+    ok = [i for i in its if i.get('cfop') == cfop and ((i.get('orig') or '') + (i.get('cst') or '')) == cst]
+    if not ok:
+        ok = [i for i in its if i.get('cfop') == cfop and (i.get('cst') or i.get('csosn') or '')[-2:] == cst[-2:]] or \
+             [i for i in its if i.get('cfop') == cfop]
+    return [{'cod': i.get('cprod', ''), 'descr': i.get('xprod', ''), 'cfop': cfop, 'valor': round(i.get('valor_merc') or 0, 2),
+             'ncm': i.get('ncm', ''), 'origem': 'XML'} for i in ok]
+
+
+def analisar_texto(texto, xmls=None):
     linhas, _, _ = dr.dividir(texto)
-    nomes = {}
+    xmls = xmls or {}
+    nomes, p200 = {}, {}
     for l in linhas:
         if l.startswith('|0150|'):
             f = l.split('|')
             nomes[f[2]] = f[3]
+        elif l.startswith('|0200|'):
+            f = l.split('|')
+            if len(f) > 3:
+                p200[f[2]] = f[3]
     grupos = {'trib_sem_icms': [], 'isento_com_icms': [], 'cfop_st_trib': [], 'venda_cst60': []}
+    # empresa do Simples: o campo CST_ICMS traz o CSOSN (101, 102, 500…). 300, 400 e 500 também parecem CST de origem 3/4/5
+    # + 00 — se o arquivo usa CSOSN (101, 102, 103, 201, 202, 203 ou 900 em algum C190), esses códigos são CSOSN e as
+    # regras de CST não valem para eles (ex.: CSOSN 500 sem ICMS é o normal)
+    usa_csosn = any(l.startswith('|C190|') and l.split('|')[2].strip() in CSOSN_SO for l in linhas)
     for f, i, filhos in _docs(linhas):
         if len(f) < 10 or f[6] not in ('00', '01', '06', '07', '08'):
             continue
@@ -65,7 +97,7 @@ def analisar_texto(texto):
             cst, cfop, aliq = c[2].strip(), c[3].strip(), c[4].strip()
             trib = cst[-2:]
             vopr, bc, icms = _n(c[5]), _n(c[6]), _n(c[7])
-            if not cfop:
+            if not cfop or (usa_csosn and cst in CSOSN):
                 continue
             regra = None
             if trib in ('00', '20') and icms == 0 and bc == 0 and vopr > 0 and cfop[0] in '567':
@@ -78,9 +110,12 @@ def analisar_texto(texto):
                 regra = 'venda_cst60'
             if not regra:
                 continue
+            ch = f[9].strip() if len(f) > 9 else ''
             grupos[regra].append({
-                'id': f'{_doc_id(f)}|{cst}|{cfop}|{aliq}', 'num': f[8], 'mod': f[5], 'oper': f[2],
-                'part': nomes.get(f[4], f[4]), 'cst': cst, 'cfop': cfop, 'aliq': aliq, 'vopr': vopr, 'bc': bc, 'icms': icms})
+                'id': f'{_doc_id(f)}|{cst}|{cfop}|{aliq}', 'num': f[8], 'mod': f[5], 'oper': f[2], 'chave': ch,
+                'data': f[10] if len(f) > 10 else '', 'tem_xml': ch in xmls,
+                'part': nomes.get(f[4], f[4]), 'cst': cst, 'cfop': cfop, 'aliq': aliq, 'vopr': vopr, 'bc': bc, 'icms': icms,
+                'itens': _itens_combo(linhas, filhos, cst, cfop, p200, xmls.get(ch))})
     return grupos
 
 
@@ -139,8 +174,8 @@ def aplicar_texto(texto, escolhas):
     return dr.monta_arquivo(linhas, remover, {}, [], [], [], quebra, final_vazio), res
 
 
-def etapa(texto):
-    g = analisar_texto(texto)
+def etapa(texto, xmls=None):
+    g = analisar_texto(texto, xmls)
     tot = sum(len(v) for v in g.values())
     if not tot:
         return {'key': 'cstcf', 'titulo': 'CST × CFOP × ICMS', 'desc': 'nenhuma combinação de CST, CFOP e ICMS que não feche',
@@ -150,9 +185,19 @@ def etapa(texto):
     def lin(x, extra='', bloq=True):
         tipo = 'saída' if x['oper'] == '1' else 'entrada'
         nf = ('NFC-e ' if x['mod'] == '65' else 'NF-e ' if x['mod'] == '55' else f"mod {x['mod']} ") + (x['num'].lstrip('0') or '0')
+        its = x['itens']
+        if its:
+            nomes = [i['descr'] or i['cod'] for i in its]
+            prod = ' · produto(s): ' + ', '.join(nomes[:3]) + (f' e mais {len(nomes) - 3}' if len(nomes) > 3 else '')
+        elif x['mod'] == '65' or not x['tem_xml']:
+            prod = ' · produtos: anexe os XMLs das notas para ver' if not x['tem_xml'] else ''
+        else:
+            prod = ''
+        part = (x['part'] or '').strip()
         d = {'sel': x['id'], 'nota': nf, 'valor': x['vopr'], 'marcado': False,
-             'det': f"{x['part'][:44]} · {tipo} · CFOP {x['cfop']} · CST {x['cst']} · base {_fm(x['bc'])} · ICMS {_fm(x['icms'])}{extra}",
-             'busca': x['id']}
+             'det': f"{(part[:44] + ' · ') if part else ''}{tipo} · CFOP {x['cfop']} · CST {x['cst']} · base {_fm(x['bc'])} · ICMS {_fm(x['icms'])}{prod}{extra}",
+             'busca': x['id'] + ' ' + ' '.join(f"{i['cod']} {i['descr']}" for i in its),
+             'extra': {'itens': its[:200]}, 'data': x['data']}
         if bloq:
             d['bloqueado'] = True
         return d

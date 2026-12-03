@@ -4440,6 +4440,29 @@ async function _conferirSefaz(evt, arqSped, tipo, xmls) {
   }
   return { ok: true, ...(ultimo || {}), certificado: cert.nome, certPropria: cert.propria };
 }
+// Análise Inteligente: relatório de uma conferência (lista com os produtos) em PDF ou HTML — montado na tela, gravado aqui
+ipcMain.handle('admin:tudoRelatorio', async (_evt, { html, nome, formato } = {}) => {
+  const bloq = _soCorretor(); if (bloq) return bloq;
+  const pdf = formato === 'pdf';
+  const base = String(nome || 'Analise Inteligente').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const r = await dialog.showSaveDialog(mainWindow, { title: pdf ? 'Salvar PDF' : 'Salvar HTML', defaultPath: path.join(app.getPath('documents'), `${base}.${pdf ? 'pdf' : 'html'}`),
+    filters: [pdf ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Página HTML', extensions: ['html'] }] });
+  if (r.canceled || !r.filePath) return { cancelado: true };
+  try {
+    if (!pdf) fs.writeFileSync(r.filePath, String(html || ''), 'utf-8');
+    else {
+      const tmp = path.join(os.tmpdir(), `fc_td_rel_${Date.now()}.html`);
+      fs.writeFileSync(tmp, String(html || ''), 'utf-8');
+      const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+      try {
+        await w.loadFile(tmp);
+        fs.writeFileSync(r.filePath, await w.webContents.printToPDF({ landscape: true, printBackground: true, pageSize: 'A4', margins: { marginType: 'custom', top: 0.4, bottom: 0.4, left: 0.35, right: 0.35 } }));
+      } finally { w.destroy(); fs.unlink(tmp, () => {}); }
+    }
+    shell.openPath(r.filePath);
+    return { ok: true, arquivo: r.filePath };
+  } catch (e) { return { error: String(e.message || e) }; }
+});
 ipcMain.handle('admin:tudoAnalisar', async (evt, { spedPath, usarCorrigido, xmls, sefaz }) => {
   const bloq = _soCorretor(); if (bloq) return bloq;
   if (!spedPath) return { error: 'Selecione o SPED.' };
