@@ -3078,6 +3078,7 @@ const CORR_ETAPAS = [
   { key: 'dareaj', nome: 'DARE × ajustes de crédito', teste: true },
   { key: 'chave', nome: 'Chave de acesso × XML', teste: true },
   { key: 'ncm', nome: 'NCM × XML das entradas', teste: true },
+  { key: 'cfopinex', nome: 'CFOP de entrada inexistente (1.104 → 1.102)', teste: true },
   { key: 'ucons', nome: 'Uso e consumo lançado como revenda', teste: true },
   { key: 'comb', nome: 'Combustível × uso e consumo' },
   { key: 'stent', nome: 'ICMS-ST na entrada', teste: true },

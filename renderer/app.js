@@ -2158,7 +2158,7 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
     // ---- 🔎 Analisar tudo / Aplicar tudo
     const TD = { an: null, etapa: {}, marc: {}, val: {}, aberto: new Set(), gAberto: new Set(), lAberta: new Set(), busca: {}, lim: {}, modo: {}, e116: null };
     const TD_DICT = { cfop: 'difal', difal: 'difal', balcao: 'difal', frete: 'difal', cred: 'difal', desconto: 'desconto', icms: 'icms', valor: 'valor',
-      simples: 'simples', snd: 'simples', maca: 'maca', alcgm: 'alcgm', abatnt: 'abatnt', cancent: 'cancent', saisef: 'saisef', saisefc: 'saisef', cstcf: 'cstcf', dareaj: 'dareaj', dareajn: 'dareaj', acum: 'acum', cad: 'cad', comb: 'comb', ucons: 'ucons', stent: 'stent', chave: 'chave', ncm: 'ncm',
+      simples: 'simples', snd: 'simples', maca: 'maca', alcgm: 'alcgm', abatnt: 'abatnt', cancent: 'cancent', saisef: 'saisef', saisefc: 'saisef', cstcf: 'cstcf', dareaj: 'dareaj', dareajn: 'dareaj', acum: 'acum', cad: 'cad', comb: 'comb', ucons: 'ucons', cfopinex: 'cfopinex', stent: 'stent', chave: 'chave', ncm: 'ncm',
       pva_gtin: 'pvacad', pva_semuso: 'pvacad', pva_cest: 'pvacad', pva_c197: 'pvacad' };
     const tdK = (g, l) => `${g}|${l.sel}`;
     function tdIniciar(an) {
@@ -2237,7 +2237,7 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
               const gab = TD.gAberto.has(g.id), qs = (g.linhas || []).length;
               const nm = (g.linhas || []).filter((l) => TD.marc[tdK(g.id, l)]).length;
               return `<div class="td-g"><div class="td-gh"><a class="td-lk" data-g="${esc(g.id)}">${gab ? '▴' : '▾'} ${esc(g.titulo)}</a>
-                <span>${qs} ${g.id === 'acum' || g.id === 'cad' || g.id === 'ncm' || ['pva_gtin', 'pva_semuso', 'pva_cest'].includes(g.id) ? 'produto(s)' : g.id === 'pva_c197' ? 'ajuste(s)' : (g.id === 'val' ? 'tipo(s)' : (g.id === 'unid' ? 'unidade(s)' : (['comb', 'ucons', 'stent'].includes(g.id) ? 'item(ns)' : 'nota(s)')))}${g.id === 'val' || g.id === 'unid' ? '' : ` · ${nm} marcado(s)`}</span><span class="ac7-mi">sugestão: ${esc(g.sugestao || '—')}</span>
+                <span>${qs} ${g.id === 'acum' || g.id === 'cad' || g.id === 'ncm' || ['pva_gtin', 'pva_semuso', 'pva_cest'].includes(g.id) ? 'produto(s)' : g.id === 'pva_c197' ? 'ajuste(s)' : (g.id === 'val' ? 'tipo(s)' : (g.id === 'unid' ? 'unidade(s)' : (['comb', 'ucons', 'cfopinex', 'stent'].includes(g.id) ? 'item(ns)' : 'nota(s)')))}${g.id === 'val' || g.id === 'unid' ? '' : ` · ${nm} marcado(s)`}</span><span class="ac7-mi">sugestão: ${esc(g.sugestao || '—')}</span>
                 ${g.marcar_todos ? `<a class="td-lk" data-mt="${esc(g.id)}">marcar todos</a><a class="td-lk" data-dt="${esc(g.id)}">desmarcar todos</a>` : ''}
                 ${g.modo ? `<select class="ac7-s td-modo" data-g="${esc(g.id)}">${g.modo.opcoes.map((o) => `<option value="${o.v}"${TD.modo[g.id] === o.v ? ' selected' : ''}>${esc(o.rot)}</option>`).join('')}</select>` : ''}</div>
                 ${gab ? tdLinhas(e, g) : ''}</div>`; }).join('')}</div>` : ''}</div>`; }).join('')}</div>
@@ -2267,7 +2267,7 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
       $('#tdAplicar').addEventListener('click', () => tdAplicar());
     }
     function tdEscolhas() {
-      const esc2 = { etapas: { ...TD.etapa }, difal: {}, desconto: {}, icms: {}, valor: {}, simples: {}, maca: {}, alcgm: {}, abatnt: {}, cancent: {}, saisef: {}, cstcf: {}, dareaj: {}, acum: {}, cad: {}, comb: {}, ucons: {}, stent: {}, chave: {}, ncm: {}, pvacad: {} };
+      const esc2 = { etapas: { ...TD.etapa }, difal: {}, desconto: {}, icms: {}, valor: {}, simples: {}, maca: {}, alcgm: {}, abatnt: {}, cancent: {}, saisef: {}, cstcf: {}, dareaj: {}, acum: {}, cad: {}, comb: {}, ucons: {}, cfopinex: {}, stent: {}, chave: {}, ncm: {}, pvacad: {} };
       if (TD.e116) esc2.e116 = TD.e116;
       TD.an.etapas.forEach((e) => e.grupos.forEach((g) => {
         const dic = TD_DICT[g.id];
@@ -2278,7 +2278,7 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
           const k = tdK(g.id, l), on = !!TD.marc[k];
           if (['cfop', 'cred', 'desconto', 'icms', 'valor', 'simples', 'maca', 'alcgm', 'abatnt', 'cancent', 'saisef', 'saisefc', 'dareaj', 'comb', 'ucons', 'stent', 'chave', 'pva_gtin', 'pva_semuso', 'pva_cest', 'pva_c197'].includes(g.id)) { if (!on) esc2[dic][l.sel] = false; return; }
           if (g.id === 'dareajn') { esc2.dareaj[l.sel] = on; return; }
-          if (g.id === 'acum' || g.id === 'cad' || g.id === 'ncm' || g.id === 'cstcf') { esc2[dic][l.sel] = on ? (TD.val[k] || l.padrao || false) : false; return; }
+          if (g.id === 'acum' || g.id === 'cad' || g.id === 'ncm' || g.id === 'cstcf' || g.id === 'cfopinex') { esc2[dic][l.sel] = on ? (TD.val[k] || l.padrao || false) : false; return; }
           if (g.id === 'snd') { esc2.simples[l.sel] = on; return; }
           if (!on) { esc2.difal[l.sel] = g.id === 'balcao' ? 'manter' : 'nao'; return; }
           let v = TD.val[k] || l.padrao;
@@ -2327,6 +2327,7 @@ ${ex ? ex.grupos.map((g) => `|C197|RO10000038|Cred Presumido…||${(+g.base).toF
       if (z.chave) lin.push(`Chave de acesso × XML: ${z.chave.itens} nota(s) com a chave do XML (${z.chave.entradas} entrada · ${z.chave.saidas} saída)`);
       if (z.ncm) lin.push(`NCM × XML das entradas: ${z.ncm.produtos} produto(s) com o NCM do XML no cadastro (0200)`);
       const ncmPdf = z.ncm && (z.ncm.feitos || []).length ? `<button class="act inv-export" id="tdNcmPdf" title="PDF informativo para o cliente, com a logo da Liddera: só os produtos que tiveram o NCM alterado">PDF para o cliente · NCM</button>` : '';
+      if (z.cfopinex) lin.push(`CFOP de entrada inexistente: ${z.cfopinex.itens} item(ns) em ${z.cfopinex.notas} nota(s) passaram para o CFOP de compra (x.102 / x.101)${z.cfopinex.c190 ? ` · ${z.cfopinex.c190} C190 dividido(s)` : ''}`);
       if (z.ucons) lin.push(`Uso e consumo lançado como revenda: ${z.ucons.itens} item(ns) em ${z.ucons.notas} nota(s) passaram para o CFOP de uso e consumo${z.ucons.c190 ? ` · ${z.ucons.c190} C190 dividido(s)` : ''}`);
       if (z.stent) lin.push(`ICMS-ST na entrada: ${z.stent.itens} item(ns) em ${z.stent.notas} nota(s)${z.stent.st ? ` · ${z.stent.st} produto(s) da ST → 1.403/1.401 e CST 60` : ''}${z.stent.cst ? ` · ${z.stent.cst} com CST 60 pelo XML` : ''}${z.stent.trib ? ` · ${z.stent.trib} de 1.403 para 1.102 (tributado no XML)` : ''}${z.stent.vinho ? ` · ${z.stent.vinho} item(ns) de vinho de ST para tributado (XML)` : ''}${z.stent.credito_incluido ? ` · crédito incluído R$ ${z.stent.credito_incluido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''}${z.stent.credito ? ` · crédito retirado R$ ${z.stent.credito.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''}`);
       if (z.comb) lin.push(`Combustível × uso e consumo: ${z.comb.itens} item(ns) em ${z.comb.notas} nota(s) passaram para x.653${z.comb.c190 ? ` · ${z.comb.c190} C190 dividido(s)` : ''}`);

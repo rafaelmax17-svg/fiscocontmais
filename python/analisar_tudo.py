@@ -6,6 +6,8 @@ Ordem (é também a ordem de aplicação, uma sobre a outra, no mesmo arquivo):
   1) Validação do PVA ............ fiscal_core.corrigir_sped_fiscal + ajusta_campos_c197 (sempre aplicada)
   1·) Chave de acesso × XML ........ chave_xml (C100 CHV_NFE de NF-e/NFC-e, entradas e saídas, pela do XML da nota)
   1·) NCM × XML das entradas ....... ncm_xml (0200 COD_NCM pelo NCM do item na NF-e do fornecedor; antes da ICMS-ST)
+  1·) CFOP de entrada inexistente  cfop_inexistente (x.103 a x.108 — o 5.104 do fornecedor com só o 1º dígito trocado — → x.102,
+                                   ou x.101 se a equipe escolher; antes do uso e consumo, que ainda pode levar o item a x.556)
   1a) Uso e consumo como revenda .. uso_consumo_cfop (produto "USO E CONSUMO" com CFOP de revenda/industrialização → x.556/x.407/x.557)
   1c) ICMS-ST na entrada .......... st_entrada_ro (produto da ST de RO lançado como tributado → x.403/x.401 e CST 60;
                                     x.403 com CST tributado → x.102 se o XML mostrar tributado de fato; vinho fora da
@@ -42,7 +44,7 @@ Escolhas (aplicar):
    "desconto": {"<chave>": false}, "icms": {"<chave>": false}, "valor": {"<chave>": false},
    "simples": {"<chave>": false}, "maca": {"<chave da nota ou nº|série|fornecedor>": false}, "alcgm": {"<chave ou nº|série|participante>": false}, "abatnt": {"<chave>": false},
    "acum": {"<COD_ITEM>": "70xx"|false}, "cad": {"<COD_ITEM>": "07"|"08"|false}, "comb": {"<doc:item>": false}, "ucons": {"<doc:item>": false},
-   "stent": {"<doc:item>": false}, "chave": {"<nota>": false}, "ncm": {"<COD_ITEM>": "<NCM escolhido>"|false},
+   "stent": {"<doc:item>": false}, "chave": {"<nota>": false}, "cfopinex": {"<doc:item>": "1102"|"1101"|false}, "ncm": {"<COD_ITEM>": "<NCM escolhido>"|false},
    "pvacad": {"<id do item>": false},
    "e116": {"venc": "ddmmaaaa", "cod_rec": "..."}}
 Gera arquivo NOVO; o original nunca é alterado.
@@ -65,6 +67,7 @@ import credito_alcgm as cg
 import abat_nt as abn
 import combustivel_cfop as cc
 import uso_consumo_cfop as uc
+import cfop_inexistente as ci
 import chave_xml as ck
 import ncm_xml as nx
 import st_entrada_ro as se
@@ -80,12 +83,12 @@ from xml_entradas import ler_xmls
 # ------------------------------------------------------------------ progresso (2.4.34)
 # O Electron passa --progresso ARQ.json e lê o arquivo enquanto roda: a barra da tela mostra a etapa real.
 _PROG = {'arq': None, 'plano': [], 'reg': 0}
-PLANO_ANALISE = ['Lendo o SPED', 'Lendo os XMLs', 'Entradas canceladas na SEFAZ', 'Saídas × SEFAZ', 'CST × CFOP × ICMS', 'DARE × ajustes', 'Chave de acesso × XML', 'NCM × XML das entradas', 'Uso e consumo lançado como revenda',
+PLANO_ANALISE = ['Lendo o SPED', 'Lendo os XMLs', 'Entradas canceladas na SEFAZ', 'Saídas × SEFAZ', 'CST × CFOP × ICMS', 'DARE × ajustes', 'Chave de acesso × XML', 'NCM × XML das entradas', 'CFOP de entrada inexistente', 'Uso e consumo lançado como revenda',
                  'Combustível × uso e consumo', 'ICMS-ST na entrada', 'Uso e consumo · DIFAL e crédito', 'Validação do PVA · cadastro e ajustes',
                  'Desconto, ICMS e valor × XML', 'Crédito maçã e pera', 'Crédito presumido ALC Guajará-Mirim', 'Abatimento nos itens (C170)',
                  'Acumulador 7000', 'Cadastro de produtos (0200)', 'Unidade × XML', 'Somando o impacto']
 PLANO_APLICA = ['Lendo o SPED', 'Lendo os XMLs', 'Preparando a correção', 'Entradas canceladas na SEFAZ', 'Saídas × SEFAZ', 'CST × CFOP × ICMS', 'DARE × ajustes', 'Chave de acesso × XML', 'NCM × XML das entradas',
-                'Uso e consumo lançado como revenda', 'Combustível × uso e consumo', 'ICMS-ST na entrada', 'Uso e consumo · DIFAL e crédito',
+                'CFOP de entrada inexistente', 'Uso e consumo lançado como revenda', 'Combustível × uso e consumo', 'ICMS-ST na entrada', 'Uso e consumo · DIFAL e crédito',
                 'Desconto, ICMS e valor × XML', 'Crédito maçã e pera', 'Crédito presumido ALC Guajará-Mirim', 'Abatimento nos itens (C170)',
                 'Acumulador 7000', 'Cadastro de produtos (0200)', 'Unidade × XML', 'Validação do PVA · cadastro e ajustes', 'Gravando o arquivo corrigido']
 
@@ -136,7 +139,7 @@ def _todas(mod, texto, xmls):
 
 def _base_analise(corr, xmls, permitidas):
     """O arquivo que a análise usa depois das trocas de CFOP (uso e consumo, combustível)."""
-    for k, mod in (('chave', ck), ('ncm', nx), ('ucons', uc), ('comb', cc), ('stent', se)):
+    for k, mod in (('chave', ck), ('ncm', nx), ('cfopinex', ci), ('ucons', uc), ('comb', cc), ('stent', se)):
         if _pode(permitidas, k):
             corr = _todas(mod, corr, xmls)[0]
     return corr
@@ -260,6 +263,10 @@ def analisar(sped, xml_dir, permitidas=None):
     _P('NCM × XML das entradas')
     if pode('ncm') and xmls:
         corr, ca_ncm = _todas(nx, corr, xmls)        # a ICMS-ST na entrada usa o NCM já corrigido pelo XML
+    ca_ci = None
+    _P('CFOP de entrada inexistente')
+    if pode('cfopinex'):
+        corr, ca_ci = _todas(ci, corr, xmls)         # o uso e consumo olha o item já com x.102
     _P('Uso e consumo lançado como revenda')
     if pode('ucons'):
         corr, ca_uc = _todas(uc, corr, xmls)         # as demais etapas olham o arquivo já com o CFOP de uso e consumo
@@ -359,6 +366,25 @@ def analisar(sped, xml_dir, permitidas=None):
     elif pode('ncm'):
         etapas.append({'key': 'ncm', 'titulo': 'NCM × XML das entradas', 'desc': 'precisa dos XMLs de entrada', 'qtd': 'sem XML', 'valor': '', 'badge': 'anexe os XMLs',
                        'tipo': 'sem_xml', 'grupos': []})
+
+    # 1·) CFOP de entrada que não existe (x.103 a x.108) → x.102 (ou x.101)
+    if ca_ci is not None:
+        lin = []
+        for i in ca_ci['itens']:
+            d = i['cfop_de'][:1]
+            lin.append({'sel': i['id'], 'nota': f"NF {_num(i['num'])} · {i['forn']}",
+                        'det': f"{i['descr']}{' (item ' + i['item'] + ')' if i['item'] else ''} · CFOP {i['cfop_de']} não existe na tabela de CFOP (CST {i['cst']})",
+                        'valor': i['valor'], 'marcado': True, 'padrao': d + '102',
+                        'opcoes': [{'v': d + '102', 'rot': f'{d}.102 · compra para comercialização'},
+                                   {'v': d + '101', 'rot': f'{d}.101 · compra para industrialização'}]})
+        r = ca_ci['resumo']
+        etapas.append({'key': 'cfopinex', 'titulo': 'CFOP de entrada inexistente',
+                       'desc': 'CFOP 1.103 a 1.108 / 2.103 a 2.108 (o 5.104 do fornecedor com só o 1º dígito trocado) não existe: o PVA e o Domínio recusam → 1.102 / 2.102 (ou 1.101 / 2.101)',
+                       'qtd': f"{r['itens']} item(ns) · {r['notas']} nota(s)" if r['itens'] else 'nada encontrado',
+                       'valor': f"R$ {_fm(r['valor'])}" if r['itens'] else '', 'badge': 'pode corrigir' if r['itens'] else 'sem correção',
+                       'tipo': 'auto' if r['itens'] else 'zero',
+                       'grupos': [{'id': 'cfopinex', 'titulo': 'Itens com CFOP que não existe', 'sugestao': 'CFOP de compra (escolha a finalidade)',
+                                   'select': True, 'marcar_todos': True, 'linhas': lin}] if lin else []})
 
     # 1a) produto de uso e consumo lançado como revenda / industrialização → x.556 / x.407 / x.557 (antes do DIFAL)
     if ca_uc is not None:
@@ -763,6 +789,16 @@ def aplicar(sped, xml_dir, escolhas, permitidas=None):
         if cods:
             final, r = nx.aplicar_texto(final, cods, xmls)
             resumo['ncm'] = {'produtos': r['produtos'], **nx.detalhe_pdf(final, an_ncm, r['feitos'])}
+    # 1·) CFOP de entrada inexistente (antes do uso e consumo)
+    _P('CFOP de entrada inexistente')
+    if liga('cfopinex'):
+        eci = esc.get('cfopinex') or {}
+        escolhas_ci = {i['id']: (eci[i['id']] if isinstance(eci.get(i['id']), str) else '102')
+                       for i in ci.analisar_texto(final, xmls)['itens'] if eci.get(i['id'], True) is not False}
+        if escolhas_ci:
+            final, r = ci.aplicar_texto(final, escolhas_ci, xmls)
+            resumo['cfopinex'] = {'itens': r['itens'], 'notas': r['notas'], 'c190': r['c190_divididos']}
+            avisos += r.get('avisos') or []
     # 1a) uso e consumo lançado como revenda (antes do DIFAL)
     _P('Uso e consumo lançado como revenda')
     if liga('ucons'):
