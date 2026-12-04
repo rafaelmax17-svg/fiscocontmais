@@ -211,7 +211,7 @@ function Norm([string]$s) {
     if ([Globalization.CharUnicodeInfo]::GetUnicodeCategory($c) -ne [Globalization.UnicodeCategory]::NonSpacingMark) { [void]$sb.Append($c) }
   }
   $t = ($sb.ToString().ToUpperInvariant() -replace '\s', '')
-  return $t.Replace('O', '0').Replace('Q', '0').Replace('D', '0').Replace('I', '1').Replace('L', '1').Replace('|', '1').Replace('!', '1').Replace('S', '5').Replace('B', '8').Replace('.', '').Replace(',', '')
+  return $t.Replace('O', '0').Replace('Q', '0').Replace('D', '0').Replace('I', '1').Replace('L', '1').Replace('|', '1').Replace('!', '1').Replace('S', '5').Replace('B', '8') -replace '[^A-Z0-9]', ''
 }
 function Tem([string]$tela, [string]$s) { return (Norm $tela).Contains((Norm $s)) }
 # rótulos e descrições: aceita até ~1 erro de leitura a cada 6 letras (números e códigos continuam exatos)
@@ -337,7 +337,8 @@ try {
     $falta = @()
     foreach ($s in @($x.data, $x.valor, $x.nr)) { if (-not (Tem $t $s)) { $falta += $s } }   # números: exatos
     if (-not (Parece $t 'RECOLHIMENTOS ANTECIPADOS')) { $falta += 'RECOLHIMENTOS ANTECIPADOS' }
-    if (-not ((Tem $t 'RO020003') -or ((Parece $t 'RO020003') -and (Parece $t 'Crédito Fiscal - Antecipado')))) { $falta += 'RO020003 - Crédito Fiscal - Antecipado' }
+    # o OCR às vezes não lê o código no começo do campo (lê só "Crédito Fiscal • Antecipado"): a descrição completa também vale
+    if (-not ((Tem $t 'RO020003') -or (Parece $t 'Crédito Fiscal - Antecipado'))) { $falta += 'RO020003 - Crédito Fiscal - Antecipado' }
     if ($falta.Count) { throw ('Na aba Geral, não encontrei na tela: ' + ($falta -join ' · ')) }
 
     # aba Complementar (mais 2 Tabs: Cancelar → aba Geral; a seta troca de aba e o foco cai no Número Guia - DAR)
