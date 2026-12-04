@@ -97,7 +97,38 @@ def _benef(ncm, data8):
     return best
 
 
-def legenda(ncm, data8, dt_ini):
+def _st_item(ncm, cest):
+    """(regra S.T, por_cest_so) — mesma regra do Corretor (st_entrada_ro.produto_st): nas tabelas de produto específico
+    (bebidas, cigarros, cimento, pneus, alimentos, higiene, sorvetes, tintas) basta o NCM; nas de SEGMENTO (II autopeças,
+    X lâmpadas, XI construção, XIII elétricos, XIV medicamentos, XXIV/XXV veículos) e no plástico (cap. 39) o mesmo NCM serve a
+    produtos fora do segmento, então só é S.T quando o item traz o CEST da tabela. Sem CEST, devolve a regra em por_cest_so
+    para a CONDICIONAL."""
+    import st_entrada_ro as SE
+    r, _mot = SE.produto_st(ncm, cest)
+    if r:
+        return r, None
+    lista, _rev, _v = _st()
+    m = AT._melhor(ncm, lista)
+    if m and m['tab'] == 'VII':         # combustíveis e lubrificantes: S.T pelo NCM (o monofásico é tratado antes)
+        return m, None
+    return None, m
+
+
+_APLICACAO = re.compile(r'para (o |a |os |as )?(uso|utiliza|aproveitamento|emprego|fins|tratamento|atendimento|prestação|produção|enfrentamento|'
+                        r'fracionamento|diagnóstico)|destinad|utilizad[oa]s? (no|na|em|exclusivamente)|empregad|aplicad|industriais|agrícolas|'
+                        r'Convênio ICMS 52/91|efetuad[oa]s? pel|realizad[oa]s? (pel|por|no âmbito|n[oa]s? )', re.I)
+
+
+def _benef_direto(r):
+    """O benefício vale para QUALQUER produto com o NCM (o NCM define o produto)? Senão — depende do destinatário, da
+    aplicação/segmento (ex.: máquinas industriais do Conv. 52/91, energia solar, hospitais) ou de condição fora da nota —, o
+    produto fica "Tributado" e o benefício vai para a CONDICIONAL (vale como exceção)."""
+    if r.get('anexo') == 'I' and 'Tabela' in (r.get('desc') or ''):      # isenção por lista descritiva: o NCM sozinho não basta
+        return False
+    return not r.get('condicionado') and not _APLICACAO.search(r.get('desc') or '') and len(r.get('ncm') or []) <= 30
+
+
+def legenda(ncm, data8, dt_ini, cest=''):
     """(legenda, condicional, base_legal, info)  info = {'st': regra, 'benef': regra, 'aliq': (a, rot, disp, ver)}"""
     lista, rev, _v = _st()
     info = {}
@@ -110,7 +141,12 @@ def legenda(ncm, data8, dt_ini):
         cond.append(f'Alíquota interna {_pc(a[0])} ({a[2]})' + (f' — {a[3]}' if a[3] else ''))
     if ncm.startswith(AT.COMB_MONO):
         return 'Monofásico', 'Combustível no ICMS monofásico: CST 61 nas operações seguintes', 'LC 192/2022; Convênios ICMS 199/2022 e 15/2023', info
-    m = AT._melhor(ncm, lista)
+    m, so_cest = _st_item(ncm, cest)
+    if so_cest:
+        info['st_cest'] = so_cest
+        seg = AT._tabela_st()[2].TABELAS.get(so_cest['tab'], {}).get('nome', '') if hasattr(AT._tabela_st()[2], 'TABELAS') else ''
+        cond.insert(0, f"O NCM também está na S.T de RO (Tabela {so_cest['tab']}{(' – ' + seg) if seg else ''}, CEST {so_cest['cest']}), mas só "
+                       f"é S.T quando o produto é desse segmento e vem com o CEST {so_cest['cest']}; sem o CEST, é tributado")
     if m:
         info['st'] = m
         if m['tab'] in ('III', 'IV'):
@@ -118,6 +154,14 @@ def legenda(ncm, data8, dt_ini):
         base = f"RICMS/RO, Anexo VI, Parte 2, Tabela {m['tab']} (CEST {m['cest']})"
         return 'S.T', ' · '.join(cond), base, info
     b = _benef(ncm, data8)
+    if b and not _benef_direto(b):
+        info['benef_cond'] = b
+        tipo = {'I': 'isento', 'II': 'com redução de base', 'III': 'com diferimento', 'V': 'com suspensão'}[b['anexo']]
+        cond.insert(0, f"Pode ser {tipo} pelo Anexo {b['anexo']}, Parte {b['parte']}, item {b['item']}, só nesta situação: "
+                       + ((b.get('desc') or '')[:220] + ('…' if len(b.get('desc') or '') > 220 else ''))
+                       + (f" (carga {_pc(b['carga'])})" if b.get('carga') else '')
+                       + (f" · válido até {b['ate'][6:]}/{b['ate'][4:6]}/{b['ate'][:4]}" if b.get('ate') else ''))
+        b = None
     if b:
         info['benef'] = b
         leg = {'I': 'Isento', 'II': 'Redução de BC', 'III': 'Diferido', 'V': 'Suspenso'}[b['anexo']]
@@ -282,6 +326,13 @@ def _auditar_saida(it, nota, dt_ini, leg, info):
             ach.append(('Divergente', 'CFOP da S.T', f'Produto da S.T com CST {cst} saiu com CFOP {cf}: o CFOP da saída do substituído é 5405',
                         'Convênio s/nº de 1970 (Tabela de CFOP); RICMS/RO, Anexo VI', 0.0))
         return ach
+    bc_ = info.get('benef_cond')
+    if bc_ and leg == 'Tributado':
+        esp = {'I': ('40', '41'), 'II': ('20', '70'), 'III': ('51',), 'V': ('50',)}[bc_['anexo']]
+        if cst2 in esp:
+            return [('Nota', '', f"Saiu com o benefício (CST {cst}): vale se a operação é a da CONDICIONAL.", '', 0.0)]
+    if info.get('st_cest') and interna and (cst2 == '60' or fim == '405') and it['icms'] <= 0:
+        return [('Nota', '', 'Saiu como S.T: vale se o produto é do segmento da tabela (informe o CEST no cadastro).', '', 0.0)]
     # ---- produto fora da S.T saindo como S.T
     if interna and (cst2 == '60' or fim == '405') and leg != 'S.T':
         vr = round(it['vl'] * a_int[0] / 100, 2)
@@ -372,6 +423,17 @@ def analisar(texto, xml_caminhos=None):
     for n in notas:
         its = por_nota.get(n['idx'], [])
         fonte = 'SPED'
+        if its and n['chave'] in xmls:
+            # o CEST costuma não estar no 0200: pega o do XML (mesmo item ou mesmo código/NCM)
+            dx = xmls[n['chave']]['itens']
+            por_n = {str(int(x['item'])) if str(x['item']).isdigit() else x['item']: x for x in dx}
+            for it in its:
+                if not it.get('cest'):
+                    x = por_n.get(str(int(it['item'])) if str(it['item']).isdigit() else it['item'])
+                    if not x or re.sub(r'\D', '', x.get('ncm') or '') != re.sub(r'\D', '', it.get('ncm') or ''):
+                        x = next((y for y in dx if re.sub(r'\D', '', y.get('ncm') or '') == re.sub(r'\D', '', it.get('ncm') or '') and y.get('cest')), None)
+                    if x and x.get('cest'):
+                        it['cest'] = x['cest']
         if not its and n['es'] == 'S':
             d = xmls.get(n['chave'])
             if d:
@@ -385,9 +447,12 @@ def analisar(texto, xml_caminhos=None):
         data8 = _aaaammdd(n['dt']) or _aaaammdd(dt_ini)
         for it in its:
             ncm = re.sub(r'\D', '', it.get('ncm') or '')
-            leg, cond, base_leg, info = legenda(ncm, data8, dt_ini)
+            leg, cond, base_leg, info = legenda(ncm, data8, dt_ini, it.get('cest') or '')
             if n['es'] == 'E':
-                aj = AT._auditar(dict(it, ncm=ncm, cst=it['cst']), n, dt_ini, st_lista, st_rev)
+                st_it = [info['st']] if info.get('st') else []
+                aj = AT._auditar(dict(it, ncm=ncm, cst=it['cst']), n, dt_ini, st_it, st_rev)
+                if info.get('st_cest'):         # segmento só pelo CEST: entrar com ou sem ST bate com a regra ou com a exceção
+                    aj = [a for a in aj if a[1] != 'ICMS-ST']
                 ach = []
                 geral = AT._aliq_interna('99999999', dt_ini)[0]
                 for s, tema, txt, base in aj:
