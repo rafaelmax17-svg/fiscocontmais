@@ -99,8 +99,8 @@ def _benef(ncm, data8):
 
 def _st_item(ncm, cest):
     """(regra S.T, por_cest_so) — mesma regra do Corretor (st_entrada_ro.produto_st): nas tabelas de produto específico
-    (bebidas, cigarros, cimento, pneus, alimentos, higiene, sorvetes, tintas) basta o NCM; nas de SEGMENTO (II autopeças,
-    X lâmpadas, XI construção, XIII elétricos, XIV medicamentos, XXIV/XXV veículos) e no plástico (cap. 39) o mesmo NCM serve a
+    (bebidas, cigarros, cimento, pneus, alimentos, higiene, sorvetes, tintas, combustíveis e lâmpadas) basta o NCM; nas de SEGMENTO
+    (II autopeças, XI construção, XIII elétricos, XIV medicamentos, XXIV/XXV veículos) e no plástico (cap. 39) o mesmo NCM serve a
     produtos fora do segmento, então só é S.T quando o item traz o CEST da tabela. Sem CEST, devolve a regra em por_cest_so
     para a CONDICIONAL."""
     import st_entrada_ro as SE
@@ -109,7 +109,7 @@ def _st_item(ncm, cest):
         return r, None
     lista, _rev, _v = _st()
     m = AT._melhor(ncm, lista)
-    if m and m['tab'] == 'VII':         # combustíveis e lubrificantes: S.T pelo NCM (o monofásico é tratado antes)
+    if m and m['tab'] in ('VII', 'X'):  # combustíveis/lubrificantes e lâmpadas: o NCM já define o produto (o monofásico é tratado antes)
         return m, None
     return None, m
 
