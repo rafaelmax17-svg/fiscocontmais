@@ -31,7 +31,7 @@ import ricms_ro_benef as BEN
 NS = '{http://www.portalfiscal.inf.br/nfe}'
 CANC = {'02', '03', '04', '05'}
 ORDEM = {'Correto': 0, 'Nota': 0, 'Divergente': 2}
-LEGENDAS = ['S.T', 'Tributado', 'Redução de BC', 'Isento', 'Diferido', 'Suspenso', 'Monofásico']
+LEGENDAS = ['S.T', 'Tributado', 'Uso e consumo', 'Redução de BC', 'Isento', 'Diferido', 'Suspenso', 'Monofásico']
 LEG_ANEXO = {'S.T': 'Anexo VI', 'Redução de BC': 'Anexo II', 'Isento': 'Anexo I', 'Diferido': 'Anexo III', 'Suspenso': 'Anexo V'}
 # saídas que são venda/transferência de mercadoria (onde a tributação do produto se aplica)
 VENDA_FIM = {'101', '102', '103', '104', '105', '106', '109', '110', '111', '112', '113', '114', '115', '116', '117', '118', '119',
@@ -102,11 +102,6 @@ def _benef(ncm, data8):
 from st_entrada_ro import AMPLOS      # posições amplas da lista da ST (2106.90, 2106, 1806, 1901, 2207): só com o CEST
 
 
-def _escala(cest):
-    import st_ro_escala as E
-    return cest in E.CEST
-
-
 def _st_item(ncm, cest):
     """(regra S.T, por_cest_so) — mesma regra do Corretor (st_entrada_ro.produto_st): nas tabelas de produto específico
     (bebidas, cigarros, cimento, pneus, alimentos, higiene, sorvetes, tintas, combustíveis e lâmpadas) basta o NCM; nas de SEGMENTO
@@ -140,61 +135,55 @@ def _benef_direto(r):
     return not r.get('condicionado') and not _APLICACAO.search(r.get('desc') or '') and len(r.get('ncm') or []) <= 30
 
 
+def _pcu(v):
+    return _pc(v).replace(' ', '')
+
+
 def legenda(ncm, data8, dt_ini, cest=''):
-    """(legenda, condicional, base_legal, info)  info = {'st': regra, 'benef': regra, 'aliq': (a, rot, disp, ver)}"""
+    """(legenda, condicional, base_legal, info)  info = {'st': regra, 'benef': regra, 'aliq': (a, rot, disp, ver)}
+    CONDICIONAL no estilo da planilha da equipe: curta, em maiúsculas, só quando há exceção à regra do produto
+    (ex.: "CFOP 5405 CST 60 ALIQUOTA 0 QUANDO AUTOPEÇAS (CEST 01.999.00)", "ALIQUOTA 12%")."""
     lista, rev, _v = _st()
     info = {}
     cond = []
     if not ncm:
-        return 'Tributado', 'Produto sem NCM no cadastro (0200): não dá para classificar', 'Guia Prático da EFD, registro 0200', info
+        return 'Tributado', 'PRODUTO SEM NCM NO CADASTRO (0200)', 'Guia Prático da EFD, registro 0200', info
     a = AT._aliq_interna(ncm, dt_ini)
     info['aliq'] = a
     if a[1] != 'demais produtos':
-        cond.append(f'Alíquota interna {_pc(a[0])} ({a[2]})' + (f' — {a[3]}' if a[3] else ''))
+        cond.append(f'ALIQUOTA {_pcu(a[0])}')
     if ncm.startswith(AT.COMB_MONO):
-        return 'Monofásico', 'Combustível no ICMS monofásico: CST 61 nas operações seguintes', 'LC 192/2022; Convênios ICMS 199/2022 e 15/2023', info
+        return 'Monofásico', 'CST 61 - ICMS MONOFASICO', 'LC 192/2022; Convênios ICMS 199/2022 e 15/2023', info
     m, so_cest = _st_item(ncm, cest)
     if so_cest:
         info['st_cest'] = so_cest
-        seg = AT._tabela_st()[2].TABELAS.get(so_cest['tab'], {}).get('nome', '') if hasattr(AT._tabela_st()[2], 'TABELAS') else ''
-        cond.insert(0, f"O NCM também está na S.T de RO (Tabela {so_cest['tab']}{(' – ' + seg) if seg else ''}, CEST {so_cest['cest']}), mas só "
-                       f"é S.T quando o produto é desse segmento e vem com o CEST {so_cest['cest']}; sem o CEST, é tributado")
+        seg = (getattr(AT._tabela_st()[2], 'TABELAS', {}).get(so_cest['tab'], {}) or {}).get('nome', '')
+        cond.insert(0, f"CFOP 5405 CST 60 ALIQUOTA 0 QUANDO {seg.upper() or 'TABELA ' + so_cest['tab']} (CEST {so_cest['cest']})")
     if m:
         info['st'] = m
-        if m['tab'] in ('III', 'IV'):
-            cond.insert(0, 'Saída interna do substituído: CFOP 5405, CST 060, sem débito de ICMS próprio')
-        if _escala(m['cest']):
-            cond.append('Se fabricado em escala industrial não relevante (Anexo VI, Parte 4, Tabela I; art. 34), a nota interestadual vem '
-                        'sem ST e o ICMS-ST é da empresa, lançado na entrada no Estado (art. 11, V e § 7º)')
         base = f"RICMS/RO, Anexo VI, Parte 2, Tabela {m['tab']} (CEST {m['cest']})"
         return 'S.T', ' · '.join(cond), base, info
     b = _benef(ncm, data8)
     if b and not _benef_direto(b):
         info['benef_cond'] = b
-        tipo = {'I': 'isento', 'II': 'com redução de base', 'III': 'com diferimento', 'V': 'com suspensão'}[b['anexo']]
-        cond.insert(0, f"Pode ser {tipo} pelo Anexo {b['anexo']}, Parte {b['parte']}, item {b['item']}, só nesta situação: "
-                       + ((b.get('desc') or '')[:220] + ('…' if len(b.get('desc') or '') > 220 else ''))
-                       + (f" (carga {_pc(b['carga'])})" if b.get('carga') else '')
-                       + (f" · válido até {b['ate'][6:]}/{b['ate'][4:6]}/{b['ate'][:4]}" if b.get('ate') else ''))
+        cst_b = {'I': 'CST 40', 'II': 'CST 20', 'III': 'CST 51', 'V': 'CST 50'}[b['anexo']]
+        cond.insert(0, f"{cst_b}{(' CARGA ' + _pcu(b['carga'])) if b.get('carga') else ''} QUANDO SE ENQUADRAR NO ANEXO {b['anexo']}, "
+                       f"PARTE {b['parte']}, ITEM {b['item']}")
         b = None
     if b:
         info['benef'] = b
         leg = {'I': 'Isento', 'II': 'Redução de BC', 'III': 'Diferido', 'V': 'Suspenso'}[b['anexo']]
-        c = b.get('condicao') or ''
-        c = (c[:200] + '…') if len(c) > 200 else c
-        if b.get('carga'):
-            c = f"carga tributária de {_pc(b['carga'])} · {c}"
-        elif b.get('reducao'):
-            c = f"redução de {_pc(b['reducao'])} da base · {c}"
-        if b.get('ate'):
-            c += f" · válido até {_br(b['ate'][6:] + b['ate'][4:6] + b['ate'][:4])}"
+        if b['anexo'] == 'II':
+            c = 'CST 20' + (f" CARGA {_pcu(b['carga'])}" if b.get('carga') else (f" REDUÇÃO DE BASE {_pcu(b['reducao'])}" if b.get('reducao') else ''))
+        else:
+            c = {'I': 'CST 40', 'III': 'CST 51', 'V': 'CST 50'}[b['anexo']]
         cond.insert(0, c)
         base = f"RICMS/RO, Anexo {b['anexo']}, Parte {b['parte']}, item {b['item']}"
         return leg, ' · '.join(x for x in cond if x), base, info
     mr = None if any(ncm.startswith(p) for p in AMPLOS) else AT._melhor(ncm, rev)
     if mr:
         info['st_rev'] = mr
-        cond.append(f"Saiu da S.T de RO{(' em ' + mr['revogado_em']) if mr.get('revogado_em') else ''} (Tabela {mr['tab']}, CEST {mr['cest']})")
+        cond.append(f"SAIU DA S.T{(' EM ' + mr['revogado_em']) if mr.get('revogado_em') else ''}")
     return 'Tributado', ' · '.join(cond), f'Lei 688/96, {a[2]}', info
 
 
@@ -281,8 +270,7 @@ def ler_xml(txt):
                              'vl': _n(_t(p, f'{NS}vProd')) - _n(_t(p, f'{NS}vDesc')),
                              'cst': (_t(ic, f'{NS}orig') or '0') + cst if cst else '', 'csosn': len(cst) == 3,
                              'bc': _n(_t(ic, f'{NS}vBC')), 'aliq': _n(_t(ic, f'{NS}pICMS')), 'icms': _n(_t(ic, f'{NS}vICMS')),
-                             'pred': _n(_t(ic, f'{NS}pRedBC')), 'st': _n(_t(ic, f'{NS}vICMSST')), 'cbenef': _t(p, f'{NS}cBenef'),
-                             'ind_escala': _t(p, f'{NS}indEscala'), 'cnpj_fab': _t(p, f'{NS}CNPJFab')})
+                             'pred': _n(_t(ic, f'{NS}pRedBC')), 'st': _n(_t(ic, f'{NS}vICMSST')), 'cbenef': _t(p, f'{NS}cBenef')})
     return doc
 
 
@@ -451,12 +439,10 @@ def analisar(texto, xml_caminhos=None):
                         x = next((y for y in dx if re.sub(r'\D', '', y.get('ncm') or '') == re.sub(r'\D', '', it.get('ncm') or '') and y.get('cest')), None)
                     if x and x.get('cest'):
                         it['cest'] = x['cest']
-            # escala industrial não relevante: indEscala = N no item, ou a declaração do art. 34, § 8º, nas informações complementares
-            cpl = (xmls[n['chave']].get('inf_cpl') or '').lower()
-            for it in its:
+            for it in its:                      # ICMS destacado na nota (para avisar no uso e consumo)
                 x = por_n.get(str(int(it['item'])) if str(it['item']).isdigit() else it['item'])
-                if (x and (x.get('ind_escala') or '').upper() == 'N') or 'escala industrial não relevante' in cpl or 'escala industrial nao relevante' in cpl:
-                    it['escala_nr'] = (x or {}).get('cnpj_fab') or True
+                if x:
+                    it['icms_xml'] = x.get('icms') or 0.0
         if not its and n['es'] == 'S':
             d = xmls.get(n['chave'])
             if d:
@@ -471,16 +457,23 @@ def analisar(texto, xml_caminhos=None):
         for it in its:
             ncm = re.sub(r'\D', '', it.get('ncm') or '')
             leg, cond, base_leg, info = legenda(ncm, data8, dt_ini, it.get('cest') or '')
+            aviso = ''
             if n['es'] == 'E':
                 st_it = [info['st']] if info.get('st') else []
                 aj = AT._auditar(dict(it, ncm=ncm, cst=it['cst']), n, dt_ini, st_it, st_rev)
                 if info.get('st_cest'):         # segmento só pelo CEST: entrar com ou sem ST bate com a regra ou com a exceção
                     aj = [a for a in aj if a[1] != 'ICMS-ST']
-                if it.get('escala_nr') and info.get('st') and _escala(info['st']['cest']):
-                    fab = f" (fabricante CNPJ {it['escala_nr']})" if isinstance(it['escala_nr'], str) else ''
-                    aj = [a for a in aj if not (a[1] == 'ICMS-ST' and 'sem ST na nota' in a[2])]
-                    aj.append(('Nota', '', f'Fabricado em escala industrial não relevante{fab}: o fornecedor não retém a ST (Anexo VI, art. 11, V); '
-                                           'o ICMS-ST é da empresa, lançado na entrada no Estado (art. 11, § 7º, I).', ''))
+                # USO E CONSUMO (CFOP x.556 / x.407 ou item tipo 07 no 0200): não dá crédito; avisa sempre, e o destaque também
+                if (it.get('cfop') or '')[1:] in ('556', '407') or it.get('tipo') == '07':
+                    leg = 'Uso e consumo'
+                    aj = [a for a in aj if a[1] not in ('Crédito ICMS', 'ICMS-ST', 'Alíquota')]
+                    if it['icms'] > 0:
+                        aj.append(('Divergente', 'Uso e consumo com crédito', f"USO E CONSUMO com crédito de ICMS de R$ {_fm(it['icms'])} no SPED: "
+                                   'uso e consumo não dá direito a crédito', 'LC 87/96, art. 33, I'))
+                    elif (it.get('icms_xml') or 0) > 0:
+                        aviso = f"USO E CONSUMO · nota com ICMS destacado de R$ {_fm(it['icms_xml'])} — sem crédito no SPED (correto)"
+                    else:
+                        aviso = 'USO E CONSUMO · sem crédito de ICMS'
                 ach = []
                 geral = AT._aliq_interna('99999999', dt_ini)[0]
                 for s, tema, txt, base in aj:
@@ -497,7 +490,7 @@ def analisar(texto, xml_caminhos=None):
                             continue        # alíquota sem os 2% do Fecoep: o Fecoep vai destacado à parte na nota (pFCP)
                         else:
                             s = 'Divergente'
-                    imp = it['icms'] if (s == 'Divergente' and tema == 'Crédito ICMS') else 0.0
+                    imp = it['icms'] if (s == 'Divergente' and tema in ('Crédito ICMS', 'Uso e consumo com crédito')) else 0.0
                     ach.append((s, tema, txt, base, imp))
             else:
                 ach = _auditar_saida(dict(it, ncm=ncm), n, dt_ini, leg, info)
@@ -507,15 +500,14 @@ def analisar(texto, xml_caminhos=None):
             ach = [a for a in ach if a[0] != 'Nota']
             res = 'Divergente' if any(a[0] == 'Divergente' for a in ach) else 'Correto'
             pior = [a for a in ach if a[0] == 'Divergente']
-            if notas_c:
-                cond = ' · '.join(x for x in [cond] + notas_c if x)
+
             linhas.append({
                 'es': n['es'], 'mod': n['mod'], 'nf': n['num'], 'serie': n['ser'], 'data': _br(n['dt']), 'chave': n['chave'],
                 'part': n['part'], 'uf': n['uf'], 'item': it.get('item') or it.get('num_item') or '', 'cod': it.get('cod') or '',
                 'desc': it.get('desc') or '', 'ncm': ncm, 'cst': (it.get('cst') or '').zfill(3) if it.get('cst') else '', 'cfop': it.get('cfop') or '',
                 'vl': round(it.get('vl') or 0, 2), 'bc': round(it.get('bc') or 0, 2), 'aliq': it.get('aliq') or 0, 'icms': round(it.get('icms') or 0, 2),
                 'st': round(it.get('st') or 0, 2), 'legenda': leg, 'cond': cond, 'res': res,
-                'tema': pior[0][1] if pior else '', 'apont': ' | '.join(a[2] for a in pior) if pior else '',
+                'tema': pior[0][1] if pior else '', 'apont': ' | '.join(a[2] for a in pior) if pior else aviso,
                 'base': ' | '.join(dict.fromkeys(a[3] for a in pior)) if pior else base_leg,
                 'impacto': round(sum(a[4] for a in ach if a[0] != 'Correto'), 2), 'fonte': it.get('fonte') or fonte})
     return resumir(emp, linhas, sem_itens, simples, st_ver, lidos, erros_xml)
@@ -633,7 +625,7 @@ anima();tab();
 """
 
 COR_RES = {'Correto': '#16a34a', 'Divergente': '#dc2626'}
-COR_LEG = {'S.T': '#2563eb', 'Tributado': '#475569', 'Redução de BC': '#0d9488', 'Isento': '#b45309', 'Diferido': '#7c3aed',
+COR_LEG = {'S.T': '#2563eb', 'Tributado': '#475569', 'Uso e consumo': '#9333ea', 'Redução de BC': '#0d9488', 'Isento': '#b45309', 'Diferido': '#7c3aed',
            'Suspenso': '#be185d', 'Monofásico': '#0f766e'}
 ICONE = ''      # caminho do ícone do módulo (o Electron passa com --icone; dentro do pacote o renderer não fica acessível ao Python)
 

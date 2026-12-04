@@ -60,8 +60,9 @@ TAB_NCM = {'III', 'IV', 'V', 'VI', 'XVI', 'XVII', 'XIX', 'XXII', 'XXIII'}      #
 # posições citadas inteiras na lista da ST mas que reúnem produtos de outros tipos: só pelo CEST
 #   2106.90 (Tabela IV, bebidas energéticas/hidroeletrolíticas) também é gelatina, pó para sobremesa, complemento alimentar…
 #   2207    (Tabela III, outras bebidas alcoólicas) também é álcool etílico, álcool gel, etanol combustível
+#   2202.99.00 (Tabela IV, outras bebidas não alcoólicas) reúne refrigerante, energético, isotônico, chá pronto, espumante sem álcool…
 #   2106, 1806, 1901 inteiros (Tabela XXII, preparados para sorvete em máquina) também são gelatina, achocolatado, mistura p/ bolo…
-AMPLOS = {'210690', '2106', '1806', '1901', '2207'}
+AMPLOS = {'210690', '2106', '1806', '1901', '2207', '22029900'}
 TAB_FORA = {'VII', 'VIII', 'XXVI'}
 CSOSN_ST = {'201', '202', '203', '500'}
 NOVO_ST = {'102': '403', '101': '401'}
@@ -111,6 +112,8 @@ def produto_st(ncm, cest):
         if not n or any(n.startswith(p) for p in r['ncm']) or not r['ncm']:
             return r, f"CEST {r['cest']} (Tabela {r['tab']})"
     if not n or n.startswith(('09011',)):                 # café cru não é o café torrado da Tabela XVII
+        return None, ''
+    if any(len(a) == 8 and n == a for a in AMPLOS):      # NCM do item amplo demais (ex.: 2202.99.00): só pelo CEST
         return None, ''
     best, tam = None, 0
     for r in vig.values():

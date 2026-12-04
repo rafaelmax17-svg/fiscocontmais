@@ -41,7 +41,26 @@ def gerar(texto, versao):
         L = T[a:b]
         tab_revogada = any('REVOGADA' in x.upper() for x in L[:6])
         tabelas[tab] = {'nome': nome.capitalize() if nome.isupper() else nome, 'revogada': tab_revogada}
-        anc = [(j, m.group(1)) for j, x in enumerate(L) for m in CEST.finditer(x)]
+        # âncora = CEST da COLUNA da tabela (seguido do NCM ou da MVA, ou sozinho no fim da linha). CEST citado no texto
+        # ("exceto os classificados no CEST 03.010.00 e 03.011.01") não é âncora — senão as células se partem errado e um
+        # item REVOGADO pode ficar como vigente (ex.: 03.011.01 e 03.012.00, revogados pelo Dec. 28385/23).
+        def _ancora(j, x, m):
+            antes, depois = x[:m.start()], x[m.end():]
+            if re.match(r'\s*[(;]', depois):     # "03.011.01 (NR dada pelo…" / "26.001.01;" = citação no texto
+                return False
+            if re.match(r'\s+(\d{4}(\.\d{1,2}){0,2}|\d{1,3}(,\d+)?\s*%)', depois) or re.search(r'\d{1,3}(,\d+)?\s*%', depois):
+                return True                     # seguido do NCM ou da MVA (na mesma linha): é a coluna CEST
+            if not re.match(r'\s*$', depois):
+                return False
+            # CEST no fim da linha: só é âncora se não for continuação de citação ("…no CEST 03.010.00 e 03.011.01")
+            if re.search(r'(\bCEST|\be|\bno|\bnos|,|\ba|\bclassificad\S*)\s*$', antes):
+                return False
+            if not antes.strip():
+                ant = next((L[k] for k in range(j - 1, max(j - 3, -1), -1) if L[k].strip()), '')
+                if re.search(r'(\bCEST|\be|\bno|\bnos|,|\bclassificad\S*)\s*$', ant.strip()):
+                    return False
+            return True
+        anc = [(j, m.group(1)) for j, x in enumerate(L) for m in CEST.finditer(x) if _ancora(j, x, m)]
         for q, (j, c) in enumerate(anc):
             lo = (anc[q - 1][0] + j) // 2 + 1 if q else 0
             hi = (j + anc[q + 1][0]) // 2 if q + 1 < len(anc) else len(L) - 1
