@@ -57,6 +57,11 @@ import icms_xml as ix
 CANC = {'02', '03', '04', '05'}
 TRIBUTADO = ('00', '20')
 TAB_NCM = {'III', 'IV', 'V', 'VI', 'XVI', 'XVII', 'XIX', 'XXII', 'XXIII'}      # nas outras, só pelo CEST
+# posições citadas inteiras na lista da ST mas que reúnem produtos de outros tipos: só pelo CEST
+#   2106.90 (Tabela IV, bebidas energéticas/hidroeletrolíticas) também é gelatina, pó para sobremesa, complemento alimentar…
+#   2207    (Tabela III, outras bebidas alcoólicas) também é álcool etílico, álcool gel, etanol combustível
+#   2106, 1806, 1901 inteiros (Tabela XXII, preparados para sorvete em máquina) também são gelatina, achocolatado, mistura p/ bolo…
+AMPLOS = {'210690', '2106', '1806', '1901', '2207'}
 TAB_FORA = {'VII', 'VIII', 'XXVI'}
 CSOSN_ST = {'201', '202', '203', '500'}
 NOVO_ST = {'102': '403', '101': '401'}
@@ -112,7 +117,7 @@ def produto_st(ncm, cest):
         if r['tab'] not in TAB_NCM:
             continue
         for p in r['ncm']:
-            if len(p) >= 4 and not p.startswith('39') and n.startswith(p) and len(p) > tam:     # plástico (cap. 39): só pelo CEST
+            if len(p) >= 4 and not p.startswith('39') and p not in AMPLOS and n.startswith(p) and len(p) > tam:     # plástico (cap. 39): só pelo CEST
                 best, tam = r, len(p)
     if best:
         return best, f"NCM {n} (Tabela {best['tab']}, CEST {best['cest']})"

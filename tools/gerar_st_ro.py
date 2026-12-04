@@ -53,8 +53,13 @@ def gerar(texto, versao):
             for x in L[lo:hi + 1]:
                 if SKIP.search(x):
                     continue
-                for m in NCM.finditer(CEST.sub(' ', x)):
-                    v = m.group(1).replace('.', '')
+                # o nº do item na 1ª coluna ("44.21", "4.0") não é NCM; nem número do texto ("superior a 1000 cm³")
+                x2 = re.sub(r'^\s{0,10}\d{1,3}(?:\.\d{1,2})?(?=\s{2,})', ' ', CEST.sub(' ', x))
+                for m in NCM.finditer(x2):
+                    tok = m.group(1)
+                    if '.' not in tok and (re.search(r'\b(a|de|até) $', x2[:m.start()]) or re.match(r'\s*cm', x2[m.end():])):
+                        continue
+                    v = tok.replace('.', '')
                     if 4 <= len(v) <= 8:
                         ncms.append(v)
             ini_cel = anc[q - 1][0] + 1 if q else 0

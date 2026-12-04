@@ -97,6 +97,16 @@ def _benef(ncm, data8):
     return best
 
 
+# posições de NCM que a tabela da S.T cita inteiras, mas que reúnem produtos de vários tipos — ex.: 2106.90 está na Tabela IV
+# (bebidas energéticas e hidroeletrolíticas), mas também é gelatina, pó para sobremesa, complemento alimentar…: só com o CEST
+from st_entrada_ro import AMPLOS      # posições amplas da lista da ST (2106.90, 2106, 1806, 1901, 2207): só com o CEST
+
+
+def _escala(cest):
+    import st_ro_escala as E
+    return cest in E.CEST
+
+
 def _st_item(ncm, cest):
     """(regra S.T, por_cest_so) — mesma regra do Corretor (st_entrada_ro.produto_st): nas tabelas de produto específico
     (bebidas, cigarros, cimento, pneus, alimentos, higiene, sorvetes, tintas, combustíveis e lâmpadas) basta o NCM; nas de SEGMENTO
@@ -105,6 +115,8 @@ def _st_item(ncm, cest):
     para a CONDICIONAL."""
     import st_entrada_ro as SE
     r, _mot = SE.produto_st(ncm, cest)
+    if r and _mot.startswith('NCM') and any(ncm.startswith(p) and p in AMPLOS for p in r['ncm']):
+        return None, r                  # NCM amplo (ex.: 2106.90 = preparações alimentícias diversas): só com o CEST
     if r:
         return r, None
     lista, _rev, _v = _st()
@@ -151,6 +163,9 @@ def legenda(ncm, data8, dt_ini, cest=''):
         info['st'] = m
         if m['tab'] in ('III', 'IV'):
             cond.insert(0, 'Saída interna do substituído: CFOP 5405, CST 060, sem débito de ICMS próprio')
+        if _escala(m['cest']):
+            cond.append('Se fabricado em escala industrial não relevante (Anexo VI, Parte 4, Tabela I; art. 34), a nota interestadual vem '
+                        'sem ST e o ICMS-ST é da empresa, lançado na entrada no Estado (art. 11, V e § 7º)')
         base = f"RICMS/RO, Anexo VI, Parte 2, Tabela {m['tab']} (CEST {m['cest']})"
         return 'S.T', ' · '.join(cond), base, info
     b = _benef(ncm, data8)
@@ -176,7 +191,7 @@ def legenda(ncm, data8, dt_ini, cest=''):
         cond.insert(0, c)
         base = f"RICMS/RO, Anexo {b['anexo']}, Parte {b['parte']}, item {b['item']}"
         return leg, ' · '.join(x for x in cond if x), base, info
-    mr = AT._melhor(ncm, rev)
+    mr = None if any(ncm.startswith(p) for p in AMPLOS) else AT._melhor(ncm, rev)
     if mr:
         info['st_rev'] = mr
         cond.append(f"Saiu da S.T de RO{(' em ' + mr['revogado_em']) if mr.get('revogado_em') else ''} (Tabela {mr['tab']}, CEST {mr['cest']})")
@@ -254,7 +269,8 @@ def ler_xml(txt):
            'data': (_t(ide, f'{NS}dhEmi') or _t(ide, f'{NS}dEmi'))[:10], 'tp': _t(ide, f'{NS}tpNF'),
            'emit': _t(emit, f'{NS}CNPJ') or _t(emit, f'{NS}CPF'), 'dest_nome': _t(dest, f'{NS}xNome'),
            'dest_doc': _t(dest, f'{NS}CNPJ') or _t(dest, f'{NS}CPF'), 'dest_uf': _t(dest, f'{NS}enderDest/{NS}UF'),
-           'ind_ie': _t(dest, f'{NS}indIEDest'), 'itens': []}
+           'ind_ie': _t(dest, f'{NS}indIEDest'), 'itens': [],
+           'inf_cpl': _t(inf.find(f'{NS}infAdic'), f'{NS}infCpl')}
     for det in inf.findall(f'{NS}det'):
         p = det.find(f'{NS}prod')
         g = det.find(f'{NS}imposto/{NS}ICMS')
@@ -265,7 +281,8 @@ def ler_xml(txt):
                              'vl': _n(_t(p, f'{NS}vProd')) - _n(_t(p, f'{NS}vDesc')),
                              'cst': (_t(ic, f'{NS}orig') or '0') + cst if cst else '', 'csosn': len(cst) == 3,
                              'bc': _n(_t(ic, f'{NS}vBC')), 'aliq': _n(_t(ic, f'{NS}pICMS')), 'icms': _n(_t(ic, f'{NS}vICMS')),
-                             'pred': _n(_t(ic, f'{NS}pRedBC')), 'st': _n(_t(ic, f'{NS}vICMSST')), 'cbenef': _t(p, f'{NS}cBenef')})
+                             'pred': _n(_t(ic, f'{NS}pRedBC')), 'st': _n(_t(ic, f'{NS}vICMSST')), 'cbenef': _t(p, f'{NS}cBenef'),
+                             'ind_escala': _t(p, f'{NS}indEscala'), 'cnpj_fab': _t(p, f'{NS}CNPJFab')})
     return doc
 
 
@@ -434,6 +451,12 @@ def analisar(texto, xml_caminhos=None):
                         x = next((y for y in dx if re.sub(r'\D', '', y.get('ncm') or '') == re.sub(r'\D', '', it.get('ncm') or '') and y.get('cest')), None)
                     if x and x.get('cest'):
                         it['cest'] = x['cest']
+            # escala industrial não relevante: indEscala = N no item, ou a declaração do art. 34, § 8º, nas informações complementares
+            cpl = (xmls[n['chave']].get('inf_cpl') or '').lower()
+            for it in its:
+                x = por_n.get(str(int(it['item'])) if str(it['item']).isdigit() else it['item'])
+                if (x and (x.get('ind_escala') or '').upper() == 'N') or 'escala industrial não relevante' in cpl or 'escala industrial nao relevante' in cpl:
+                    it['escala_nr'] = (x or {}).get('cnpj_fab') or True
         if not its and n['es'] == 'S':
             d = xmls.get(n['chave'])
             if d:
@@ -453,6 +476,11 @@ def analisar(texto, xml_caminhos=None):
                 aj = AT._auditar(dict(it, ncm=ncm, cst=it['cst']), n, dt_ini, st_it, st_rev)
                 if info.get('st_cest'):         # segmento só pelo CEST: entrar com ou sem ST bate com a regra ou com a exceção
                     aj = [a for a in aj if a[1] != 'ICMS-ST']
+                if it.get('escala_nr') and info.get('st') and _escala(info['st']['cest']):
+                    fab = f" (fabricante CNPJ {it['escala_nr']})" if isinstance(it['escala_nr'], str) else ''
+                    aj = [a for a in aj if not (a[1] == 'ICMS-ST' and 'sem ST na nota' in a[2])]
+                    aj.append(('Nota', '', f'Fabricado em escala industrial não relevante{fab}: o fornecedor não retém a ST (Anexo VI, art. 11, V); '
+                                           'o ICMS-ST é da empresa, lançado na entrada no Estado (art. 11, § 7º, I).', ''))
                 ach = []
                 geral = AT._aliq_interna('99999999', dt_ini)[0]
                 for s, tema, txt, base in aj:
