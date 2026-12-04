@@ -680,6 +680,8 @@ def _traduz_cfop_saida_para_entrada(cfop_saida):
     if not cfop_saida or len(cfop_saida) != 4:
         return None
     mapa_primeiro_digito = {'5': '1', '6': '2', '7': '3'}
+    if cfop_saida[0] in '123':        # nota de entrada própria (tpNF 0): o CFOP do XML já é o de entrada
+        return cfop_saida
     novo_primeiro = mapa_primeiro_digito.get(cfop_saida[0])
     return (novo_primeiro + cfop_saida[1:]) if novo_primeiro else None
 
@@ -790,7 +792,7 @@ def gerar_linhas_c190(itens):
     return linhas
 
 
-def gerar_linha_c100(nota, cod_part):
+def gerar_linha_c100(nota, cod_part, ind_emit='1'):
     """Monta a linha C100 (cabeçalho da nota) a partir dos dados já lidos
     por `parse_xml()` (nota) + o código do participante (achado no cadastro
     0150 pelo CNPJ, ou None se o fornecedor ainda não está cadastrado —
@@ -801,7 +803,9 @@ def gerar_linha_c100(nota, cod_part):
     z = '0,00'
     data_sped = (nota.get('data') or '').replace('/', '')
     campos = [
-        'C100', '0', '0', cod_part, '55', '00', nota.get('serie') or '1',
+        # IND_OPER 0 (entrada) · IND_EMIT: 0 = emissão própria (nota de entrada emitida pela própria empresa),
+        # 1 = terceiros (Guia Prático da EFD ICMS/IPI, registro C100)
+        'C100', '0', ind_emit, cod_part, '55', '00', nota.get('serie') or '1',
         nota.get('nnf') or '', nota.get('chave') or '',
         data_sped, data_sped,
         _fmt_valor_sped(nota.get('vnf') or 0), '0', z, z,
@@ -830,6 +834,17 @@ def busca_cod_part_por_cnpj(texto_sped, cnpj):
     return None
 
 
+def _cnpj_0000(texto_sped):
+    m = re.search(r'^\|0000\|(?:[^|\n]*\|){5}(\d{14})\|', texto_sped, re.M)
+    return m.group(1) if m else ''
+
+
+def _entrada_propria(nota, empresa_cnpj):
+    """NF-e de entrada emitida pela própria empresa (tpNF 0): estorno de NF-e não cancelada no prazo, devolução de
+    venda, compra de produtor etc. No SPED vai com IND_EMIT 0 e o participante é o DESTINATÁRIO da nota."""
+    return bool(empresa_cnpj and nota.get('cnpj') == empresa_cnpj and nota.get('tp') == '0')
+
+
 def adicionar_notas_ao_sped(texto_sped, notas_para_incluir):
     """Insere no SPED as notas faltantes já confirmadas — recebe uma lista
     de {'nota': dict de parse_xml(), 'itens': lista de dict já com 'cod_nat'
@@ -847,13 +862,15 @@ def adicionar_notas_ao_sped(texto_sped, notas_para_incluir):
 
     resumo = {'notas_incluidas': 0, 'itens_incluidos': 0, 'puladas_sem_cadastro': []}
     novas_linhas = []
+    emp = _cnpj_0000(texto_sped)
     for entrada in notas_para_incluir:
         nota, itens = entrada['nota'], entrada['itens']
-        cod_part = busca_cod_part_por_cnpj(texto_sped, nota.get('cnpj', ''))
+        propria = _entrada_propria(nota, emp)
+        cod_part = busca_cod_part_por_cnpj(texto_sped, nota.get('dest_cnpj', '') if propria else nota.get('cnpj', ''))
         if not cod_part:
             resumo['puladas_sem_cadastro'].append(nota.get('chave', nota.get('arquivo', '')))
             continue
-        linha_c100 = gerar_linha_c100(nota, cod_part)
+        linha_c100 = gerar_linha_c100(nota, cod_part, '0' if propria else '1')
         if not linha_c100:
             resumo['puladas_sem_cadastro'].append(nota.get('chave', nota.get('arquivo', '')))
             continue
@@ -978,14 +995,18 @@ def conferencia(sped, xml_paths, tol=0.02, situ=None):
             if x.get('canc_evento'):
                 cancel_eventos.add(x['chave'])
             continue
-        # entrada = modelo 55 emitido por terceiro; saída = NFC-e (65) ou emitido pela própria empresa
-        eh_saida = (x['modelo'] == '65') or (empresa_cnpj and x['cnpj'] == empresa_cnpj)
+        # entrada = modelo 55 emitido por terceiro OU emitido pela própria empresa com tpNF = 0 (nota de entrada
+        # própria: estorno de NF-e não cancelada no prazo, devolução de venda, compra de produtor etc. — escriturada
+        # no C100 com IND_OPER 0 e IND_EMIT 0); saída = NFC-e (65) ou emitida pela própria empresa com tpNF = 1.
+        propria = bool(empresa_cnpj and x['cnpj'] == empresa_cnpj)
+        eh_saida = (x['modelo'] == '65') or (propria and x.get('tp') != '0')
         if eh_saida:
             saidas.append(x)
             continue
-        # nota de entrada: o destinatário TEM que ser a empresa do SPED importado.
+        # nota de entrada de terceiro: o destinatário TEM que ser a empresa do SPED importado.
         # se vier CNPJ de destinatário diferente, é XML de outra empresa misturado na pasta.
-        if empresa_cnpj and x['dest_cnpj'] and x['dest_cnpj'] != empresa_cnpj:
+        # (na entrada própria o destinatário é o terceiro — o cliente da nota estornada — e isso é o normal)
+        if not propria and empresa_cnpj and x['dest_cnpj'] and x['dest_cnpj'] != empresa_cnpj:
             outra_empresa.append(x)
             continue
         chaves_com_xml.add(x['chave'])
@@ -3883,9 +3904,11 @@ def main(argv):
         xmls = coletar_xmls(caminhos)
         cf = conferencia(sped, xmls, situ=_ler_situ(opt('--situacao')))   # canceladas na SEFAZ não entram
         preparadas = []
+        emp = _cnpj_0000(texto)
         for falt in cf['faltantes']:
             nota = falt
-            cod_part = busca_cod_part_por_cnpj(texto, nota.get('cnpj', ''))
+            propria = _entrada_propria(nota, emp)
+            cod_part = busca_cod_part_por_cnpj(texto, nota.get('dest_cnpj', '') if propria else nota.get('cnpj', ''))
             itens = parse_xml_itens(falt['caminho'])
             for it in itens:
                 it['cod_nat'] = _MAPA_COD_NAT_POR_CFOP.get(it['cfop_entrada'])
