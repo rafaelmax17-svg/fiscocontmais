@@ -347,7 +347,9 @@ try {
     $t = LerTela $script:dom.tela
     if (-not ((Parece $t 'Número Guia - DAR') -and (Parece $t 'Código de receita'))) { throw 'A aba Complementar não abriu.' }
     Dig $x.nr; Tab 2 400
-    Dig '1658'; Start-Sleep -Milliseconds 600
+    Dig '1658'; Start-Sleep -Milliseconds 400
+    # 1 Tab (vai para a Data de vencimento, sem digitar): o cursor piscando em cima do último dígito faz o OCR ler "165"
+    Tab 1 600
     Confere
     $t = LerTela $script:dom.tela
     $falta = @()
