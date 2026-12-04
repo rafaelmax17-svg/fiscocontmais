@@ -67,6 +67,24 @@ public static class RB {
     }, IntPtr.Zero);
     return l;
   }
+  // menor distância de edição entre "agulha" e qualquer trecho do texto (para conferir rótulos lidos pelo OCR)
+  public static int Dist(string tela, string agulha) {
+    int m = agulha.Length, n = tela.Length;
+    if (m == 0) return 0;
+    var ant = new int[m + 1]; var cur = new int[m + 1];
+    for (int i = 0; i <= m; i++) ant[i] = i;
+    int melhor = m;
+    for (int j = 1; j <= n; j++) {
+      cur[0] = 0;
+      for (int i = 1; i <= m; i++) {
+        int c = agulha[i - 1] == tela[j - 1] ? 0 : 1;
+        cur[i] = Math.Min(Math.Min(ant[i] + 1, cur[i - 1] + 1), ant[i - 1] + c);
+      }
+      if (cur[m] < melhor) melhor = cur[m];
+      var t = ant; ant = cur; cur = t;
+    }
+    return melhor;
+  }
   public static uint PidDaFrente() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
   public static bool Frente(IntPtr h) {
     if (IsIconic(h)) { ShowWindow(h, 9); Thread.Sleep(400); }
@@ -162,7 +180,7 @@ function LerTela([IntPtr]$h) {
   $g.Dispose()
   # telas pequenas: amplia 2x (o texto do Domínio é miúdo e o OCR lê melhor)
   $f = 1
-  if ($w -lt 2200) { $f = 2 }
+  if ($w -lt 2200) { $f = 3 } elseif ($w -lt 3300) { $f = 2 }
   if ($f -gt 1) {
     $b2 = New-Object System.Drawing.Bitmap(($w * $f), ($a * $f))
     $g2 = [System.Drawing.Graphics]::FromImage($b2)
@@ -193,9 +211,25 @@ function Norm([string]$s) {
     if ([Globalization.CharUnicodeInfo]::GetUnicodeCategory($c) -ne [Globalization.UnicodeCategory]::NonSpacingMark) { [void]$sb.Append($c) }
   }
   $t = ($sb.ToString().ToUpperInvariant() -replace '\s', '')
-  return $t.Replace('O', '0').Replace('Q', '0').Replace('D', '0').Replace('I', '1').Replace('L', '1').Replace('|', '1').Replace('!', '1').Replace('S', '5').Replace('B', '8').Replace('.', ',')
+  return $t.Replace('O', '0').Replace('Q', '0').Replace('D', '0').Replace('I', '1').Replace('L', '1').Replace('|', '1').Replace('!', '1').Replace('S', '5').Replace('B', '8').Replace('.', '').Replace(',', '')
 }
 function Tem([string]$tela, [string]$s) { return (Norm $tela).Contains((Norm $s)) }
+# rótulos e descrições: aceita até ~1 erro de leitura a cada 6 letras (números e códigos continuam exatos)
+function Parece([string]$tela, [string]$s) {
+  $a = Norm $s
+  return ([RB]::Dist((Norm $tela), $a) -le [Math]::Max(1, [Math]::Floor($a.Length / 6)))
+}
+# guarda a última imagem lida e o texto, para conferir depois o que deu errado
+function GuardaErro([string]$txt) {
+  if (-not $cfg.pastaErro) { return '' }
+  try {
+    New-Item -ItemType Directory -Force -Path $cfg.pastaErro | Out-Null
+    $nome = 'dominio-erro-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+    if (Test-Path -LiteralPath $script:tmp) { Copy-Item -LiteralPath $script:tmp -Destination (Join-Path $cfg.pastaErro ($nome + '.png')) -Force }
+    [IO.File]::WriteAllText((Join-Path $cfg.pastaErro ($nome + '.txt')), [string]$txt, (New-Object System.Text.UTF8Encoding($false)))
+    return (Join-Path $cfg.pastaErro ($nome + '.png'))
+  } catch { return '' }
+}
 
 # ---------------------------------------------------------------- janela do Domínio
 $script:dom = $null
@@ -296,17 +330,21 @@ try {
     Dig $x.valor; Tab 1 400
     Dig $x.obs; Tab 1 500
     Dig 'RO020003'; Start-Sleep -Milliseconds 900
+    # 1 Tab: o foco sai do Ajuste no SPED (vai para o botão Gravar, sem apertar) — com o campo selecionado (azul) o OCR não lê
+    Tab 1 600
     Confere
     $t = LerTela $script:dom.tela
     $falta = @()
-    foreach ($s in @($x.data, 'RECOLHIMENTOS ANTECIPADOS', $x.valor, $x.nr, 'RO020003')) { if (-not (Tem $t $s)) { $falta += $s } }
+    foreach ($s in @($x.data, $x.valor, $x.nr)) { if (-not (Tem $t $s)) { $falta += $s } }   # números: exatos
+    if (-not (Parece $t 'RECOLHIMENTOS ANTECIPADOS')) { $falta += 'RECOLHIMENTOS ANTECIPADOS' }
+    if (-not ((Tem $t 'RO020003') -or ((Parece $t 'RO020003') -and (Parece $t 'Crédito Fiscal - Antecipado')))) { $falta += 'RO020003 - Crédito Fiscal - Antecipado' }
     if ($falta.Count) { throw ('Na aba Geral, não encontrei na tela: ' + ($falta -join ' · ')) }
 
-    # aba Complementar
-    Tab 3 400
+    # aba Complementar (mais 2 Tabs: Cancelar → aba Geral; a seta troca de aba e o foco cai no Número Guia - DAR)
+    Tab 2 400
     Confere; [RB]::Tecla($DIR, 900)
     $t = LerTela $script:dom.tela
-    if (-not ((Tem $t 'Número Guia') -and (Tem $t 'Código de receita'))) { throw 'A aba Complementar não abriu.' }
+    if (-not ((Parece $t 'Número Guia - DAR') -and (Parece $t 'Código de receita'))) { throw 'A aba Complementar não abriu.' }
     Dig $x.nr; Tab 2 400
     Dig '1658'; Start-Sleep -Milliseconds 600
     Confere
@@ -345,7 +383,8 @@ try {
     if ($script:emEdicao) { $msg += ' O registro que estava sendo digitado ficou aberto no Domínio: clique em Cancelar nele.' }
     $script:emEdicao = $false
   } else { Descartar }
-  Ev @{ tipo = 'erro'; erro = $msg; i = $i; tela = $script:ultimaTela }
+  $img = GuardaErro $script:ultimaTela
+  Ev @{ tipo = 'erro'; erro = $msg; i = $i; tela = $script:ultimaTela; imagem = $img }
   exit 1
 } finally {
   Remove-Item -LiteralPath $script:tmp -ErrorAction SilentlyContinue

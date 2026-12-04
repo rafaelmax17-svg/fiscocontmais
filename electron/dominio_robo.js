@@ -39,7 +39,7 @@ function lancar(opc, aoEvento) {
   if (!m) return Promise.reject(new Error('Período inválido.'));
   const itens = montarItens(opc.itens || []);
   if (!itens.length) return Promise.reject(new Error('Nenhum DARE para lançar.'));
-  const cfg = { itens, competencia: `${MES[+m[2] - 1]}/${m[1]}`, palavras: palavras(opc.empresa), teste: !!opc.teste, ignorarEmpresa: !!opc.ignorarEmpresa };
+  const cfg = { itens, competencia: `${MES[+m[2] - 1]}/${m[1]}`, palavras: palavras(opc.empresa), teste: !!opc.teste, ignorarEmpresa: !!opc.ignorarEmpresa, pastaErro: opc.pastaErro || '' };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc_dom_'));
   const ps1 = path.join(dir, 'dominio_robo.ps1'), ent = path.join(dir, 'entrada.json');
   const src = fs.readFileSync(path.join(__dirname, 'dominio_robo.ps1'), 'utf-8').replace(/^﻿/, '');
@@ -73,7 +73,8 @@ function lancar(opc, aoEvento) {
         fim: evs.some((e) => e.tipo === 'fim'),
         erro: ult ? ult.erro : (code !== 0 && !evs.some((e) => e.tipo === 'fim') ? (err.trim().split(/\r?\n/).slice(-3).join(' ') || `o lançamento parou (código ${code})`) : ''),
         motivo: ult ? ult.motivo || '' : '',
-        tela: ult ? String(ult.tela || '').slice(0, 1500) : '',
+        tela: ult ? String(ult.tela || '').slice(0, 4000) : '',
+        imagem: ult ? ult.imagem || '' : '',
       });
     };
     p.on('error', (e) => { err += String(e.message || e); fim(-1); });

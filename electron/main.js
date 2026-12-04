@@ -867,7 +867,7 @@ ipcMain.handle('dare:domLancar', (_evt, o) => _dare(async () => {
     try { fs.writeFileSync(_domLocalArq(), JSON.stringify(loc, null, 1)); } catch (_) {}
     marcas.push(dare.marcarDominio(ie, k, info).catch(() => falhaMarca.push(ev.nr)));
   };
-  const r = await domRobo.lancar({ itens, mes, empresa, teste, ignorarEmpresa }, (ev) => {
+  const r = await domRobo.lancar({ itens, mes, empresa, teste, ignorarEmpresa, pastaErro: path.join(app.getPath('userData'), 'dominio-robo') }, (ev) => {
     if (ev.tipo === 'gravado') marcar(ev, false);
     else if (ev.tipo === 'duvida') marcar(ev, true);
     try { mainWindow.webContents.send('dare:domProg', { tipo: ev.tipo, i: ev.i, nr: ev.nr }); } catch (_) {}
