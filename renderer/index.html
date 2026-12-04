@@ -248,6 +248,11 @@
         <span>Benefícios IBS/CBS</span>
         <em class="nav-new" id="benefNewBadge" hidden>NOVO</em>
       </button>
+      <button class="nav-item" data-group="fiscal" data-view="fiscal-auditsped" title="Auditoria do SPED Fiscal · tributação do ICMS das entradas e saídas pelo RICMS/RO">
+        <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 12.2l2.6 2.6L16 9.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Auditoria do SPED Fiscal</span>
+        <em class="nav-new" id="audspedNewBadge" hidden>NOVO</em>
+      </button>
       <button class="nav-item" data-group="fiscal" data-view="fiscal-ncm" title="Descrição oficial, PIS/COFINS e IBS/CBS pelo NCM">
         <svg viewBox="0 0 24 24" class="ic"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M15 15l5 5M8 9h5M8 12h3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <span>Consulta de NCM</span>
@@ -1286,6 +1291,34 @@
       <div class="view" id="view-fiscal-itens" hidden><div id="itensRaiz"></div></div>
       <div class="view" id="view-fiscal-guias" hidden><div id="gxRaiz"></div></div>
       <div class="view" id="view-fiscal-xmlcorr" hidden><div id="xcRaiz"></div></div>
+      <!-- Fiscal: Auditoria do SPED Fiscal — tributação do ICMS de entradas (NF-e) e saídas (NF-e/NFC-e) pelo RICMS/RO -->
+      <div class="view adm-view" id="view-fiscal-auditsped" hidden>
+        <div class="fiscal-bar adm-bar">
+          <button class="act inv-export adm-btn" id="btnAsSped">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0l-4 4m4-4l4 4M6 19h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            SPED Fiscal (.txt)
+          </button>
+          <button class="act inv-export adm-btn" id="btnAsXmlPasta" title="Pasta com os XMLs das notas de saída (NF-e e NFC-e); pode ter .zip dentro">XMLs: pasta</button>
+          <button class="act inv-export adm-btn" id="btnAsXmlArq" title="Arquivos .zip ou .xml com as notas de saída">XMLs: arquivos .zip/.xml</button>
+          <span class="adm-sel" id="asSel" hidden></span>
+          <span class="fiscal-spacer"></span>
+          <button class="act inv-export" id="btnAsXlsx" disabled>Excel</button>
+          <button class="act inv-export" id="btnAsPdf" disabled>PDF</button>
+          <button class="act inv-export" id="btnAsHtml" disabled>HTML</button>
+          <button class="act adm-go" id="btnAsRodar" disabled>Auditar</button>
+        </div>
+        <div class="fiscal-empty adm-empty" id="asVazio">
+          <img src="img/menu/m-fiscal-auditsped.png" alt="" style="width:72px;height:72px;border-radius:16px;margin-bottom:6px">
+          <h2>Auditoria do SPED Fiscal</h2>
+          <p>Para empresas do <b>Lucro Real e do Presumido</b>. Selecione o SPED Fiscal e, para as saídas, os <b>XMLs das NF-e e NFC-e</b>
+          (nota de saída normalmente não tem os itens no SPED). O sistema confere a tributação do ICMS de cada item das entradas e das
+          saídas pelo RICMS/RO: S.T (Anexo VI), isenção (Anexo I), redução de base (Anexo II), alíquotas (Lei 688/96, art. 27) e crédito.
+          Cada item sai como <b>Correto</b>, <b>Atenção</b> (depende de condição que não está na nota) ou <b>Divergente</b>, com o
+          apontamento e a base legal. Só textos vigentes: revogados e redações anteriores ficam fora. Nada no SPED é alterado.</p>
+        </div>
+        <iframe id="asFrame" class="fiscal-frame" hidden></iframe>
+      </div>
+
       <div class="view" id="view-fiscal-benef" hidden><div id="bfRaiz"></div></div>
       <div class="view" id="view-fiscal-contador" hidden><div id="ctRaiz"></div></div>
       <div class="view" id="view-admin-planilhas" hidden><div id="plRaiz" class="pl"></div></div>

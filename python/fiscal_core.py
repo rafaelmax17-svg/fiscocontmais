@@ -3467,6 +3467,9 @@ def main(argv):
     if modo == 'aud-tributacao':
         import auditoria_tributacao as _at
         return _at.main_cli(argv[1:])
+    if modo == 'auditoria-sped':                # Auditoria do SPED Fiscal (entradas e saídas, RICMS/RO)
+        import auditoria_sped as _as
+        return _as.main_cli(argv[1:])
     if modo == 'conf-xlsx':
         import conf_xlsx as _cx
         return _cx.main_cli(argv[1:])
