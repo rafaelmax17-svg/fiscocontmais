@@ -480,13 +480,17 @@ def analisar(inventario, speds, xmls, regime, misto=0.0, cst='50', ajustes=None)
             m = re.sub(r' — excluído.*$| \(.*$', '', x['motivo'])
             motivos[m][0] += 1
             motivos[m][1] = round(motivos[m][1] + x['custo'], 2)
+    resto_misto = round(sum(x['custo'] - x['base'] for x in linhas if x['grupo'] == 'ok' and x['desc_est'] in ('3', '4')), 2)
+    if resto_misto > 0:
+        motivos['Lucro Real: parte do custo fora da vedação parcial (já gerou crédito de PIS/COFINS)'] = [
+            sum(1 for x in linhas if x['grupo'] == 'ok' and x['desc_est'] in ('3', '4')), resto_misto]
     base = round(sum(r['base'] for r in regs), 2)
     res = {
         'empresa': emp.get('nome', ''), 'cnpj': emp.get('cnpj', ''), 'ie': emp.get('ie', ''), 'regime': regime, 'misto': misto, 'cst': cst,
         'dt_inv': dt_inv, 'fonte': fonte, 'aviso_data': (dt_inv and dt_inv != '31122026'),
         'speds': lidos_sped, 'xmls': lidos_xml, 'itens': len(linhas),
         'estoque_total': round(sum(x['custo'] for x in linhas), 2), 'base': base,
-        'sem_direito': tot('fora'), 'conferir_valor': tot('conferir'), 'conferir_itens': sum(1 for x in linhas if x['grupo'] == 'conferir'),
+        'sem_direito': round(tot('fora') + resto_misto, 2), 'conferir_valor': tot('conferir'), 'conferir_itens': sum(1 for x in linhas if x['grupo'] == 'conferir'),
         'credito_mes': cred_mes, 'credito_total': round(cred_mes * 12, 2),
         'f150': regs, 'conferir': [dict(v, chave=k) for k, v in sorted(conf.items(), key=lambda kv: -kv[1]['valor'])],
         'motivos_fora': [{'motivo': k, 'itens': v[0], 'valor': v[1]} for k, v in sorted(motivos.items(), key=lambda kv: -kv[1][1])],
