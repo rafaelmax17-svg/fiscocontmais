@@ -253,6 +253,11 @@
         <span>Auditoria do SPED Fiscal</span>
         <em class="nav-new" id="audspedNewBadge" hidden>NOVO</em>
       </button>
+      <button class="nav-item" data-group="fiscal" data-view="fiscal-cbsest" title="Crédito presumido de CBS sobre o estoque de 31/12/2026 · LC 214/2025, art. 381 · registro F150">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M4 8.5L12 4l8 4.5v7L12 20l-8-4.5z M4 8.5L12 13l8-4.5M12 13v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M15.5 15.5h4M17.5 13.5v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <span>Crédito CBS · Estoque 31/12</span>
+        <em class="nav-new" id="cbsestNewBadge" hidden>NOVO</em>
+      </button>
       <button class="nav-item" data-group="fiscal" data-view="fiscal-ncm" title="Descrição oficial, PIS/COFINS e IBS/CBS pelo NCM">
         <svg viewBox="0 0 24 24" class="ic"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M15 15l5 5M8 9h5M8 12h3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <span>Consulta de NCM</span>
@@ -1319,6 +1324,39 @@
         <iframe id="asFrame" class="fiscal-frame" hidden></iframe>
       </div>
 
+      <div class="view adm-view" id="view-fiscal-cbsest" hidden>
+        <div class="fiscal-bar adm-bar">
+          <button class="act inv-export adm-btn" id="btnCeInv" title="SPED Fiscal com o Bloco H (inventário de 31/12/2026) ou planilha .xlsx/.csv">Inventário 31/12/2026</button>
+          <button class="act inv-export adm-btn" id="btnCeSped" title="SPED Fiscal dos meses de 2026 com as compras (C170): liga cada item do estoque à nota de compra">SPED com as compras</button>
+          <button class="act inv-export adm-btn" id="btnCeXmlPasta" title="Pasta com os XMLs de compra (pode ter .zip dentro)">XMLs: pasta</button>
+          <button class="act inv-export adm-btn" id="btnCeXmlArq" title="Arquivos .zip ou .xml com as notas de compra">XMLs: arquivos</button>
+          <select id="ceRegime" class="ce-sel" title="Regime de PIS/COFINS da empresa em 31/12/2026">
+            <option value="real">Lucro Real (não cumulativo)</option><option value="presumido">Lucro Presumido (cumulativo)</option></select>
+          <label class="ce-misto" id="ceMistoBox" title="Só para empresa do Lucro Real com parte das receitas no regime cumulativo (vedação parcial de crédito — art. 381, III)">Regime misto <input id="ceMisto" type="number" min="0" max="100" step="0.01" value="0"> %</label>
+          <select id="ceCst" class="ce-sel" title="CST de PIS/COFINS do F150 (a NT aceita de 50 a 56)">
+            <option value="50">CST 50</option><option value="51">CST 51</option><option value="52">CST 52</option><option value="53">CST 53</option>
+            <option value="54">CST 54</option><option value="55">CST 55</option><option value="56">CST 56</option></select>
+          <span class="fiscal-spacer"></span>
+          <button class="act inv-export" id="btnCeXlsx" disabled>Excel</button>
+          <button class="act inv-export" id="btnCePdf" disabled>PDF</button>
+          <button class="act inv-export" id="btnCeF150" disabled title="Salvar o registro F150 em texto">F150 (.txt)</button>
+          <button class="act adm-go" id="btnCeCalc" disabled>Calcular</button>
+        </div>
+        <div class="adm-sel" id="ceSel" hidden></div>
+        <div class="fiscal-empty adm-empty" id="ceVazio">
+          <h2>Crédito presumido de CBS · Estoque de 31/12/2026</h2>
+          <p>Para empresas do <b>Lucro Real e do Lucro Presumido</b>. Informe o <b>inventário de 31/12/2026</b> (Bloco H do SPED Fiscal ou planilha),
+          o <b>SPED Fiscal com as compras</b> e os <b>XMLs de compra</b>. O sistema vê como foi o PIS/COFINS na compra de cada item e separa
+          o que gera crédito, o que não tem direito e o que precisa ser conferido. No <b>Presumido</b>, o estoque comprado de pessoa jurídica
+          com PIS/COFINS tributado gera 9,25% sobre o custo (art. 381, I). No <b>Real</b>, entram os itens comprados no monofásico ou na
+          substituição tributária (art. 381, II) e a parcela do regime misto (art. 381, III). Importados: o PIS/COFINS-Importação pago, sem o adicional.</p>
+          <p>Sai o <b>registro F150</b> pronto para a EFD-Contribuições (escriturar uma vez, entre janeiro e junho de 2027), a memória de cálculo
+          em Excel (guardar por 5 anos) e o PDF. O crédito é usado em 12 parcelas mensais, só contra débito de CBS. Base legal: LC 214/2025, art. 381;
+          Decreto 12.955/2026, arts. 605 a 613; NT EFD-Contribuições 13/2026. Nada no SPED é alterado.</p>
+        </div>
+        <div id="ceConf" hidden></div>
+        <iframe id="ceFrame" class="fiscal-frame" hidden></iframe>
+      </div>
       <div class="view" id="view-fiscal-benef" hidden><div id="bfRaiz"></div></div>
       <div class="view" id="view-fiscal-contador" hidden><div id="ctRaiz"></div></div>
       <div class="view" id="view-admin-planilhas" hidden><div id="plRaiz" class="pl"></div></div>
@@ -1787,6 +1825,7 @@
 <script src="fechamento-sn.js"></script>
 <script src="integra-admin.js"></script>
 <script src="fisconforme-resumos.js"></script>
+<script src="cbs-estoque.js"></script>
 <script src="fisconforme.js"></script>
   <script src="nfechave.js"></script>
   <script src="ncm.js"></script>

@@ -134,6 +134,11 @@ contextBridge.exposeInMainWorld('fiscocont', {
     abrir: (c) => ipcRenderer.invoke('xmlcorr:abrir', c),
     onProgresso: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on('xmlcorr:progresso', h); return () => ipcRenderer.removeListener('xmlcorr:progresso', h); },
   },
+  cbsest: {
+    pick: (tipo) => ipcRenderer.invoke('cbsest:pick', { tipo }),
+    calcular: (o) => ipcRenderer.invoke('cbsest:calcular', o),
+    exportar: (o) => ipcRenderer.invoke('cbsest:exportar', o),
+  },
   audsped: {
     pickSped: () => ipcRenderer.invoke('audsped:pickSped'),
     pickXmls: (o) => ipcRenderer.invoke('audsped:pickXmls', o),

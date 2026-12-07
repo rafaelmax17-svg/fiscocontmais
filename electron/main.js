@@ -3980,6 +3980,79 @@ ipcMain.handle('audsped:exportar', async (_evt, { formato } = {}) => {
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
+// ---------------------------------------------------------------- Crédito presumido de CBS sobre o estoque de 31/12/2026 (equipe; só lê)
+// LC 214/2025, art. 381 · Decreto 12.955/2026, arts. 605 a 613 · NT EFD-Contribuições 13/2026 (F150): python/credito_estoque_cbs.py.
+let _ceUltimo = null;   // { args, html, pdfhtml, nome, f150 }
+ipcMain.handle('cbsest:pick', async (_evt, { tipo } = {}) => {
+  const op = {
+    inv: { title: 'Inventário de 31/12/2026 — SPED Fiscal com Bloco H ou planilha', properties: ['openFile'],
+      filters: [{ name: 'SPED (.txt) ou planilha (.xlsx/.csv)', extensions: ['txt', 'xlsx', 'xlsm', 'csv'] }] },
+    sped: { title: 'SPED Fiscal com as compras (C170) — pode escolher vários meses', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }] },
+    xpasta: { title: 'Pasta com os XMLs de compra (pode ter .zip dentro)', properties: ['openDirectory', 'multiSelections'] },
+    xarq: { title: 'XMLs de compra — arquivos .zip ou .xml', properties: ['openFile', 'multiSelections'], filters: [{ name: 'XML ou ZIP', extensions: ['xml', 'zip'] }] },
+  }[tipo];
+  if (!op) return { canceled: true };
+  const r = await dialog.showOpenDialog(mainWindow, op);
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  return { paths: r.filePaths };
+});
+function _ceArgs(o) {
+  const args = ['credito-estoque-cbs', '--regime', o.regime === 'real' ? 'real' : 'presumido', '--misto', String(Number(o.misto) || 0),
+    '--cst', /^5[0-6]$/.test(String(o.cst || '')) ? String(o.cst) : '50'];
+  if (o.inventario) args.push('--inventario', o.inventario);
+  if (o.speds && o.speds.length) args.push('--speds', ...o.speds);
+  if (o.xmls && o.xmls.length) args.push('--xmls', ...o.xmls);
+  return args;
+}
+ipcMain.handle('cbsest:calcular', async (_evt, o = {}) => {
+  if (!o.inventario) return { error: 'Selecione o inventário de 31/12/2026 (SPED Fiscal com Bloco H ou planilha).' };
+  const stamp = Date.now();
+  const jsonOut = path.join(os.tmpdir(), `fc_ce_${stamp}.json`);
+  const htmlOut = path.join(os.tmpdir(), `fc_ce_${stamp}.html`);
+  const pdfOut = path.join(os.tmpdir(), `fc_ce_${stamp}_pdf.html`);
+  const ajOut = path.join(os.tmpdir(), `fc_ce_${stamp}_aj.json`);
+  try {
+    fs.writeFileSync(ajOut, JSON.stringify(o.ajustes || {}));
+    const args = [..._ceArgs(o), '--ajustes', ajOut, '--json', jsonOut, '--html', htmlOut, '--pdfhtml', pdfOut];
+    await runFiscal(args, jsonOut);
+    const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+    if (res.erro) { fs.unlink(ajOut, () => {}); return { error: res.erro }; }
+    const html = fs.readFileSync(htmlOut, 'utf-8');
+    if (_ceUltimo) { fs.unlink(_ceUltimo.html, () => {}); fs.unlink(_ceUltimo.pdfhtml, () => {}); fs.unlink(_ceUltimo.aj, () => {}); }
+    _ceUltimo = { o, html: htmlOut, pdfhtml: pdfOut, aj: ajOut, nome: res.empresa || '', f150: (res.f150 || []).map((r) => r.linha).join('\r\n') };
+    return { ok: true, res, html };
+  } catch (e) { return { error: String(e.message || e) }; }
+});
+ipcMain.handle('cbsest:exportar', async (_evt, { formato } = {}) => {
+  if (!_ceUltimo) return { error: 'Calcule o crédito primeiro.' };
+  const ext = { xlsx: 'xlsx', pdf: 'pdf', html: 'html', f150: 'txt' }[formato] || 'html';
+  const base = `Credito CBS estoque 31-12-2026 - ${String(_ceUltimo.nome || '').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 70)}`;
+  const nomes = { xlsx: 'Memória de cálculo (Excel)', pdf: 'PDF', html: 'Página HTML', txt: 'Registro F150 (texto)' };
+  const r = await dialog.showSaveDialog(mainWindow, { title: `Salvar ${nomes[ext]}`, defaultPath: path.join(app.getPath('documents'), `${base}${ext === 'txt' ? ' - F150' : ''}.${ext}`),
+    filters: [{ name: nomes[ext], extensions: [ext] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  try {
+    if (ext === 'html') fs.copyFileSync(_ceUltimo.html, r.filePath);
+    else if (ext === 'txt') fs.writeFileSync(r.filePath, _ceUltimo.f150 + '\r\n', 'latin1');
+    else if (ext === 'pdf') {
+      const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+      try {
+        await w.loadFile(_ceUltimo.pdfhtml);
+        fs.writeFileSync(r.filePath, await w.webContents.printToPDF({ landscape: true, printBackground: true, pageSize: 'A4',
+          margins: { marginType: 'custom', top: 0.4, bottom: 0.4, left: 0.35, right: 0.35 } }));
+      } finally { w.destroy(); }
+    } else {
+      const jsonOut = path.join(os.tmpdir(), `fc_cex_${Date.now()}.json`);
+      await runFiscal([..._ceArgs(_ceUltimo.o), '--ajustes', _ceUltimo.aj, '--json', jsonOut, '--xlsx', r.filePath], jsonOut);
+      const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+      if (res.erro) return { error: res.erro };
+    }
+    if (ext !== 'txt') shell.openPath(r.filePath);
+    return { ok: true, path: r.filePath };
+  } catch (e) { return { error: String(e.message || e) }; }
+});
+
 ipcMain.handle('admin:audAnalisar', async (_evt, { sped }) => {
   const bloq = _soAdmin(); if (bloq) return bloq;
   if (!sped || !sped.length) return { error: 'Selecione ao menos um SPED Fiscal.' };
