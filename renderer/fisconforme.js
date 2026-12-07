@@ -182,7 +182,7 @@
   const ehNova = (n) => F.d.meta && n.primeiraLeitura === F.d.meta.ultimaLeitura && F.d.meta.ultimaLeitura !== F.d.meta.primeiraLeituraGeral;
 
   // no fundo escuro do topo o vermelho-escuro some: usa um tom mais claro
-  const corTopo = (c) => (c === '#be123c' ? '#fb7185' : c);
+  const corTopo = (c) => (c === '#be123c' ? '#e11d48' : c === '#fde68a' ? '#fcd34d' : c);   // topo claro: tons um pouco mais fortes
 
   // anel do topo: pendentes divididas pela idade
   function anel(fx, total) {
@@ -203,15 +203,15 @@
     const W = 560, B = 120, n = Math.max(cols.length, 1), step = W / n, ns = (cols[0] && cols[0].v.length) || 1;
     const gw = Math.min(54, step * 0.72), bw = (gw - (ns - 1) * 3) / ns;
     const mxv = Math.max(1, ...cols.flatMap((c) => c.v));
-    let h = `<line x1="0" y1="${B + 0.5}" x2="${W}" y2="${B + 0.5}" stroke="rgba(255,255,255,.25)"/>`;
+    let h = `<line x1="0" y1="${B + 0.5}" x2="${W}" y2="${B + 0.5}" stroke="currentColor" stroke-opacity=".2"/>`;
     cols.forEach((c, i) => {
       const x0 = i * step + (step - gw) / 2;
       c.v.forEach((v, j) => {
         const hh = v / mxv * 92, x = x0 + j * (bw + 3);
         if (v) h += `<rect class="fh-bar" x="${x.toFixed(1)}" y="${(B - hh).toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="4" fill="${cores[j]}" style="animation-delay:${(0.2 + i * 0.04).toFixed(2)}s"><title>${e(c.tt || c.r)}: ${v}</title></rect>
-          <text x="${(x + bw / 2).toFixed(1)}" y="${(B - hh - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="rgba(255,255,255,.9)">${v}</text>`;
+          <text x="${(x + bw / 2).toFixed(1)}" y="${(B - hh - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor" fill-opacity=".9">${v}</text>`;
       });
-      h += `<text x="${(x0 + gw / 2).toFixed(1)}" y="${B + 17}" text-anchor="middle" font-size="11" fill="rgba(255,255,255,.8)">${e(c.r)}</text>`;
+      h += `<text x="${(x0 + gw / 2).toFixed(1)}" y="${B + 17}" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity=".75">${e(c.r)}</text>`;
     });
     return `<svg viewBox="0 0 ${W} 142" preserveAspectRatio="xMidYMid meet">${h}</svg>`;
   }
@@ -234,15 +234,15 @@
     if (modo === 'evol') {
       const cols = meses.map((m) => ({ r: MES[+m.slice(5) - 1], tt: `${MES[+m.slice(5) - 1]}/${m.slice(0, 4)}`, v: [ap[m] || 0, rs[m] || 0] }));
       const ini2 = ini ? `${MES[+ini.slice(5) - 1]}/${ini.slice(0, 4)}` : '';
-      corpo = `<div class="fh-cl"><span><i style="background:#fdba74"></i>apareceram</span><span><i style="background:#34d399"></i>resolvidas</span></div>
-        ${colunas(cols, ['#fdba74', '#34d399'])}
+      corpo = `<div class="fh-cl"><span><i style="background:#fb923c"></i>apareceram</span><span><i style="background:#10b981"></i>resolvidas</span></div>
+        ${colunas(cols, ['#fb923c', '#10b981'])}
         <small class="fh-nt">Histórico desde ${e(ini2)}, quando o sistema fez a primeira leitura${base ? ` · as ${base} que já estavam no portal nessa leitura não entram em “apareceram”` : ''}.</small>`;
     } else {
       const pp = {}; pend.forEach((n) => { const p = /^\d{6}$/.test(n.periodo || '') ? n.periodo : '?'; pp[p] = (pp[p] || 0) + 1; });
       const ks = Object.keys(pp).filter((k) => k !== '?').sort();
       const ult = ks.slice(-12), ant = ks.slice(0, -12).reduce((s, k) => s + pp[k], 0) + (pp['?'] || 0);
       const cols = ult.map((k) => ({ r: `${MES[+k.slice(4) - 1]}/${k.slice(2, 4)}`, tt: per(k), v: [pp[k]] }));
-      corpo = cols.length || ant ? `<div class="fh-cl"><span><i style="background:#fdba74"></i>pendentes do período</span></div>${colunas(cols, ['#fdba74'])}
+      corpo = cols.length || ant ? `<div class="fh-cl"><span><i style="background:#fb923c"></i>pendentes do período</span></div>${colunas(cols, ['#fb923c'])}
         <small class="fh-nt">Mês/ano a que cada notificação pendente se refere${ant ? ` · mais <b>${ant}</b> de períodos anteriores${ult.length ? ` a ${per(ult[0])}` : ''}` : ''}.</small>` : '<small class="fh-nt">Nenhuma pendente.</small>';
     }
     return `<div class="fh-ch"><div class="fh-cht"><h4>${modo === 'evol' ? 'Evolução mês a mês' : 'Pendentes por período de referência'}</h4>
