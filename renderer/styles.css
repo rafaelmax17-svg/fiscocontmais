@@ -2379,3 +2379,26 @@ body.menu-grupos .mg-lista{display:flex;flex-direction:column;gap:2px}
 .dom-pass{margin-top:12px;padding:12px 14px;border:1px solid var(--line,#e5e9f1);border-left:4px solid #6366f1;border-radius:10px;font-size:12.5px;line-height:1.5}
 .dom-pass ol{margin:6px 0 6px 18px;padding:0}.dom-pass small{color:var(--ink2,#5a6785);display:block}
 #usrModal .usr-modal-box:has(.dom-pass){width:min(760px,94vw)}
+/* Fisconforme · lista em cartões (competência + descrição + resumo da malha) */
+.fc-lista{display:flex;flex-direction:column;gap:9px;margin-top:6px}
+.fc-lh{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--ink2);padding:2px 4px}
+.fc-it{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-left:5px solid #f59e0b;border-radius:14px;padding:13px 16px;box-shadow:0 1px 2px rgba(20,30,60,.04),0 6px 18px rgba(20,30,60,.05);animation:fcItIn .35s ease both}
+.fc-it.st-co{border-left-color:#6366f1}.fc-it.st-in{border-left-color:#dc2626}.fc-it.st-ok{border-left-color:#10b981}.fc-it.st-fo{border-left-color:#94a3b8}
+.fc-it.fc-on{background:#f8fbff;border-color:#bfdbfe}
+.fc-it.fc-sel{background:color-mix(in srgb,var(--panel) 92%,#64748b)}
+.fc-it .fc-ck{margin-top:3px}
+.fc-ib{flex:1;min-width:300px}
+.fc-l1{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.fc-l1 h4{margin:0;font-size:14.5px;font-weight:800;color:var(--ink)}
+.fc-comp{background:#141733;color:#fff;font-weight:800;font-size:11.5px;border-radius:7px;padding:2px 9px;white-space:nowrap}
+.fc-emp2{font-size:11.5px;color:var(--ink2);margin-top:2px}.fc-emp2 .fc-ci{color:#b45309}
+.fc-res{margin-top:7px;font-size:12.6px;line-height:1.55;color:#334155;background:#f8fafc;border:1px solid #e8ecf4;border-radius:9px;padding:7px 11px}
+.fc-res b{color:var(--ink)}.fc-res0{color:var(--ink2);font-style:italic}
+.fc-ir{width:360px;display:flex;flex-direction:column;align-items:flex-end;gap:5px;text-align:right}
+.fc-ir small{font-size:11.5px;color:var(--ink2)}
+.fc-ir .fc-ac{white-space:normal;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.fc-det2{flex-basis:100%;margin-top:4px}
+@keyframes fcItIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+[data-theme="dark"] .fc-res{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08);color:var(--ink)}
+[data-theme="dark"] .fc-it.fc-on{background:rgba(59,130,246,.08);border-color:rgba(59,130,246,.3)}
+[data-theme="dark"] .fc-comp{background:#3730a3}

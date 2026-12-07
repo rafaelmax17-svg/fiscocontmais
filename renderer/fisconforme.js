@@ -325,9 +325,9 @@
           <select id="fcMalha" class="fc-sel"><option value="">Todas as malhas</option>${malhas.map((m) => `<option${F.malha === m ? ' selected' : ''}>${e(m)}</option>`).join('')}</select>
           <input id="fcBusca" class="fc-sel" placeholder="Buscar empresa, CNPJ, IE ou código" value="${e(F.busca)}"></div>
         <div id="fcLoteBox">${barraLote()}</div>
-        <table class="fc-tab"><thead><tr><th class="fc-ck"><input type="checkbox" id="fcSelVis" title="Marcar todas desta lista"${vis.length && vis.slice(0, F.mostrar).every((n) => n.status === 'fora' || F.sel.has(n.codigo)) ? ' checked' : ''}></th><th>Empresa</th><th>Malha / descrição</th><th>Período</th><th>Código</th><th>Situação</th><th>Encontrada em</th><th></th></tr></thead><tbody>
-        ${vis.slice(0, F.mostrar).map((n) => linha(n)).join('') || '<tr><td colspan="8" class="fc-sub" style="text-align:center;padding:18px">Nada neste filtro.</td></tr>'}
-        </tbody></table>
+        <div class="fc-lista"><div class="fc-lh"><label class="fc-ck"><input type="checkbox" id="fcSelVis" title="Marcar todas desta lista"${vis.length && vis.slice(0, F.mostrar).every((n) => n.status === 'fora' || F.sel.has(n.codigo)) ? ' checked' : ''}></label><span>Marcar todas desta lista · ${vis.length} notificaç${vis.length === 1 ? 'ão' : 'ões'}</span></div>
+        ${vis.slice(0, F.mostrar).map((n) => linha(n)).join('') || '<div class="fc-sub" style="text-align:center;padding:18px">Nada neste filtro.</div>'}
+        </div>
         ${vis.length > F.mostrar ? `<button class="act inv-export" id="fcMais" style="margin:10px auto;display:block">Mostrar mais (${vis.length - F.mostrar})</button>` : ''}
         <div class="fc-aviso">⚠ O sistema consulta só as listas do portal e <b>nunca abre a notificação sozinho</b>: abrir o conteúdo conta como ciência e começa o prazo (Decreto 23.856/2019, art. 3º, § 3º). “Entenda esta malha” explica sem abrir nada. “Visualizar” abre a notificação no portal — <b>dá ciência</b> — e só roda depois da sua confirmação.</div>
       </div>`}`;
@@ -346,18 +346,28 @@
     const ab = F.aberto === n.codigo;
     const expl = (F.d.explicMalha[(n.malha || '')] || {}).texto;
     const podeSel = n.status !== 'fora';
-    return `<tr class="${ab ? 'fc-on' : ''}${F.sel.has(n.codigo) ? ' fc-sel' : ''}"><td class="fc-ck"><input type="checkbox" data-s="${e(n.codigo)}"${F.sel.has(n.codigo) ? ' checked' : ''}${podeSel && !(F.lote && F.lote.rodando) ? '' : ' disabled'}${podeSel ? '' : ' title="Saiu das listas do portal"'}></td><td><b>${e(n.nome)}</b><small>${n.cnpj ? 'CNPJ ' + fmtCnpj(n.cnpj) + ' · ' : ''}IE ${e(n.ie)}</small></td>
-      <td>${e(n.desc)}${n.cienciaEm ? `<small class="fc-ci">Ciência em ${dBr(n.cienciaEm)}${n.prazo ? ` · prazo ${e(n.prazo)}` : ''}</small>` : ''}</td>
-      <td>${per(n.periodo)}</td><td>${e(n.codigo)}</td><td>${nova}<span class="fc-c ${cls}">${rot}</span></td>
-      <td>${dBr(n.primeiraVez)}<small>${d === 0 ? 'hoje' : `há ${d} dia${d > 1 ? 's' : ''}`}</small></td>
-      <td class="fc-ac"><button class="fc-b" data-x="${e(n.codigo)}">${ab ? 'Fechar' : 'Entenda esta malha'}</button>
+    const rs = window.FC_RESUMO ? window.FC_RESUMO(n.malha, n.desc) : null;
+    const comp = per(n.periodo);
+    return `<div class="fc-it st-${cls}${ab ? ' fc-on' : ''}${F.sel.has(n.codigo) ? ' fc-sel' : ''}">
+      <label class="fc-ck"><input type="checkbox" data-s="${e(n.codigo)}"${F.sel.has(n.codigo) ? ' checked' : ''}${podeSel && !(F.lote && F.lote.rodando) ? '' : ' disabled'}${podeSel ? '' : ' title="Saiu das listas do portal"'}></label>
+      <div class="fc-ib">
+        <div class="fc-l1">${comp ? `<span class="fc-comp">Competência ${e(comp)}</span>` : ''}<h4>${e(n.desc)}</h4></div>
+        <div class="fc-emp2">${e(n.nome)} · ${n.cnpj ? 'CNPJ ' + fmtCnpj(n.cnpj) + ' · ' : ''}IE ${e(n.ie)} · cód. ${e(n.codigo)}${n.cienciaEm ? ` · <b class="fc-ci">ciência em ${dBr(n.cienciaEm)}${n.prazo ? ` · prazo ${e(n.prazo)}` : ''}</b>` : ''}</div>
+        ${rs ? `<div class="fc-res">${e(rs[0])} <b>O que fazer:</b> ${e(rs[1])}</div>` : '<div class="fc-res fc-res0">Clique em “Entenda esta malha” para a explicação desta notificação.</div>'}
+      </div>
+      <div class="fc-ir">
+        <div>${nova}<span class="fc-c ${cls}">${rot}</span></div>
+        <small>encontrada em ${dBr(n.primeiraVez)} · ${d === 0 ? 'hoje' : `há ${d} dia${d > 1 ? 's' : ''}`}</small>
+        <div class="fc-ac"><button class="fc-b" data-x="${e(n.codigo)}">${ab ? 'Fechar' : 'Entenda esta malha'}</button>
         ${n.detalhe ? `<button class="fc-b" data-v="${e(n.codigo)}" data-ja="1">Ver notificação</button>` : `<button class="fc-b fc-bv" data-v="${e(n.codigo)}"${F.semCert ? ' disabled title="Precisa do e-CPF do contador instalado neste computador"' : ''}>Visualizar</button>`}
-        <button class="fc-b fc-bpdf" data-pdf="${e(n.codigo)}" ${n.detalhe ? 'title="Gera o PDF da notificação para encaminhar ao cliente"' : 'disabled title="Primeiro visualize a notificação (dá ciência): o PDF usa o conteúdo lido do portal"'}>📄 PDF para o cliente</button>
-        <div class="fc-lc" id="fcL${e(n.codigo)}">${celLote(n.codigo)}</div></td></tr>
-      ${ab ? `<tr class="fc-det"><td colspan="8">
+        <button class="fc-b fc-bpdf" data-pdf="${e(n.codigo)}" ${n.detalhe ? 'title="Gera o PDF da notificação para encaminhar ao cliente"' : 'disabled title="Primeiro visualize a notificação (dá ciência): o PDF usa o conteúdo lido do portal"'}>📄 PDF para o cliente</button></div>
+        <div class="fc-lc" id="fcL${e(n.codigo)}">${celLote(n.codigo)}</div>
+      </div>
+      ${ab ? `<div class="fc-det2">
         ${n.detalhe ? `<div class="fc-box"><h4>Notificação (aberta em ${e(n.cienciaEm || '')}${n.cienciaPor ? ' por ' + e(n.cienciaPor) : ''})</h4><pre>${e(n.detalhe)}</pre></div>` : ''}
         <div class="fc-box"><h4>${n.explicacao ? 'Explicação desta notificação' : 'Entenda esta malha'}</h4><div class="fc-ex" id="fcEx">${n.explicacao ? fmt(n.explicacao) : (expl ? fmt(expl) : '<span class="fc-sub">Preparando a explicação…</span>')}</div></div>
-      </td></tr>` : ''}`;
+      </div>` : ''}
+    </div>`;
   }
   const fmt = (t) => e(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n{2,}/g, '<br><br>').replace(/\n/g, '<br>');
 
@@ -369,7 +379,7 @@
     if (!F.d.meta) return;
     $('#fcHtml').onclick = () => exportar('html');
     $('#fcPdf').onclick = () => exportar('pdf');
-    const rola = () => { const t = $('#fcRaiz .fc-tab'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    const rola = () => { const t = $('#fcRaiz .fc-lista'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     q('.fc-f').forEach((b) => b.onclick = () => { F.filtro = b.dataset.f; F.mostrar = 120; desenhar(); });
     q('[data-g]').forEach((b) => b.onclick = () => { F.graf = b.dataset.g; desenhar(); });
     q('.fh-k').forEach((b) => b.onclick = () => { F.filtro = F.filtro === b.dataset.f ? 'pendente' : b.dataset.f; F.mostrar = 120; desenhar(); rola(); });
@@ -384,7 +394,7 @@
     q('[data-x]').forEach((b) => b.onclick = () => abrir(b.dataset.x));
     q('[data-v]').forEach((b) => b.onclick = () => (b.dataset.ja ? abrir(b.dataset.v) : visualizar(b.dataset.v)));
     q('[data-pdf]').forEach((b) => b.onclick = () => pdfCliente(b.dataset.pdf));
-    q('[data-s]').forEach((b) => b.onchange = () => { if (b.checked) F.sel.add(b.dataset.s); else F.sel.delete(b.dataset.s); const x = $('#fcLoteBox'); if (x) { x.innerHTML = barraLote(); ligarLote(); } b.closest('tr').classList.toggle('fc-sel', b.checked); });
+    q('[data-s]').forEach((b) => b.onchange = () => { if (b.checked) F.sel.add(b.dataset.s); else F.sel.delete(b.dataset.s); const x = $('#fcLoteBox'); if (x) { x.innerHTML = barraLote(); ligarLote(); } b.closest('.fc-it').classList.toggle('fc-sel', b.checked); });
     const sv = $('#fcSelVis'); if (sv) sv.onchange = () => { vis.slice(0, F.mostrar).filter((n) => n.status !== 'fora').forEach((n) => (sv.checked ? F.sel.add(n.codigo) : F.sel.delete(n.codigo))); desenhar(); };
     ligarLote();
   }
@@ -495,9 +505,9 @@
       ${ms.length ? `<div class="card"><h2>Por malha</h2>${ms.map(([m, n]) => `<div class="br"><span>${e(m)}</span><i><em style="width:${(n / mx * 100).toFixed(1)}%"></em></i><b>${n}</b></div>`).join('')}</div>` : ''}
       <div class="card lista"><h2>Notificações por empresa</h2>${emps.map((g) => `<div class="emp"><h3>${e(g.nome)}</h3><small>${g.cnpj ? 'CNPJ ' + fmtCnpj(g.cnpj) + ' · ' : ''}IE ${e(g.ie)} · ${g.l.length} notificação(ões)</small>
         <table><colgroup><col style="width:9%"><col style="width:37%"><col style="width:9%"><col style="width:14%"><col style="width:12%"><col style="width:19%"></colgroup><thead><tr><th>Código</th><th>Malha / descrição</th><th>Período</th><th>Situação</th><th>Encontrada em</th><th>Ciência / prazo</th></tr></thead>
-        ${g.l.sort((a, b) => (a.periodo || '').localeCompare(b.periodo || '')).map((n) => `<tr><td>${e(n.codigo)}</td><td>${e(n.desc)}</td><td>${per(n.periodo)}</td>
+        ${g.l.sort((a, b) => (a.periodo || '').localeCompare(b.periodo || '')).map((n) => { const rs = window.FC_RESUMO ? window.FC_RESUMO(n.malha, n.desc) : null; return `<tr><td>${e(n.codigo)}</td><td>${e(n.desc)}${rs ? `<div style="font-size:10.5px;color:#475569;margin-top:2px">${e(rs[0])} <b>O que fazer:</b> ${e(rs[1])}</div>` : ''}</td><td>${per(n.periodo)}</td>
           <td><span class="s ${n.status}">${rotST[n.status]}</span>${ehNova(n) ? '<span class="nv">Nova</span>' : ''}</td><td>${dBr(n.primeiraVez)}</td>
-          <td>${n.cienciaEm ? dBr(n.cienciaEm) + (n.prazo ? ' · prazo ' + e(n.prazo) : '') : '—'}</td></tr>`).join('')}</table></div>`).join('') || '<p>Nenhuma notificação ativa.</p>'}</div>
+          <td>${n.cienciaEm ? dBr(n.cienciaEm) + (n.prazo ? ' · prazo ' + e(n.prazo) : '') : '—'}</td></tr>`; }).join('')}</table></div>`).join('') || '<p>Nenhuma notificação ativa.</p>'}</div>
       <div class="rod">Pagar ou regularizar dentro do prazo exclui a notificação e afasta a multa moratória (Decreto 23.856/2019, art. 3º, §§ 1º e 2º). A notificação é considerada recebida quando o conteúdo é aberto no portal ou 15 dias após o aviso no Domicílio Eletrônico Tributário (art. 3º, §§ 3º e 4º).<br>Gerado pelo FiscoCont+ em ${new Date().toLocaleString('pt-BR').slice(0, 17).replace(',', '')}.</div>
       ${conta}</body></html>`;
   }
