@@ -424,6 +424,88 @@ def _auditar_saida(it, nota, dt_ini, leg, info):
     return ach
 
 
+# ------------------------------------------------------------------ linguagem simples (tela e planilha para a equipe)
+# Cada tipo de divergência vira um "problema" com título, como deve ser e o que fazer — sem LEGENDA/CONDICIONAL.
+PROBLEMAS = {
+    'Saída sem débito fora da S.T': ('Produto fora da S.T vendido como S.T (sem ICMS)', 'CFOP 5102 · CST 00 · ICMS na alíquota interna',
+                                     'Emitir com CFOP 5102, CST 00 e destacar o ICMS'),
+    'S.T saiu com ICMS próprio': ('Produto da S.T vendido com ICMS próprio', 'CFOP 5405 · CST 60 · sem débito (o ICMS já foi pago na entrada)',
+                                  'Emitir com CFOP 5405 e CST 60, sem destacar ICMS'),
+    'CST da S.T': ('Produto da S.T com CST errado', 'CST 60', 'Corrigir o CST para 60'),
+    'CFOP da S.T': ('Produto da S.T com CFOP errado', 'CFOP 5405', 'Corrigir o CFOP para 5405'),
+    'S.T sem retenção': ('Saída como substituto sem ICMS-ST retido', 'Base e ICMS-ST retido informados no item', 'Informar a base e o ICMS-ST retido'),
+    'Isento saiu tributado': ('Produto isento vendido com ICMS', 'CST 40 · sem débito', 'Emitir com CST 40, sem ICMS'),
+    'Redução não aplicada': ('Redução de base não aplicada', 'CST 20 com a carga do Anexo II', 'Aplicar a redução de base (CST 20)'),
+    'Carga da redução': ('Carga da redução diferente do Anexo II', 'Carga prevista no Anexo II', 'Ajustar a base reduzida para a carga do Anexo II'),
+    'Diferido saiu tributado': ('Produto com diferimento vendido com ICMS', 'CST 51 · sem débito', 'Emitir com CST 51'),
+    'Suspenso saiu tributado': ('Produto com suspensão vendido com ICMS', 'CST 50 · sem débito', 'Emitir com CST 50'),
+    'Saída sem débito sem benefício': ('Vendido sem ICMS sem ter benefício', 'CST 00 · ICMS na alíquota interna', 'Emitir com CST 00 e destacar o ICMS'),
+    'Redução sem previsão': ('Redução de base sem previsão no Anexo II', 'CST 00 · base cheia', 'Emitir com CST 00 e base cheia'),
+    'Alíquota interna': ('Alíquota interna diferente da prevista', 'Alíquota interna do produto (Lei 688/96, art. 27)', 'Usar a alíquota interna do produto'),
+    'Alíquota interestadual': ('Alíquota interestadual errada', '12% (nacional) ou 4% (importado)', 'Usar 12% (nacional) ou 4% (importado)'),
+    'Cálculo': ('ICMS diferente de base × alíquota', 'ICMS = base × alíquota', 'Refazer o cálculo do ICMS do item'),
+    'Combustível': ('Combustível com CST errado', 'CST 61 (ICMS monofásico)', 'Usar CST 61'),
+    'ICMS-ST': ('Substituição tributária na compra em desacordo', 'Entrada conforme a situação do produto na S.T de RO', 'Conferir a S.T do produto na nota de compra'),
+    'Crédito ICMS': ('Crédito de ICMS indevido ou com valor errado', 'Crédito igual ao permitido pela nota e pela lei', 'Corrigir o crédito no SPED'),
+    'Uso e consumo com crédito': ('Crédito de ICMS em material de uso e consumo', 'Sem crédito (só a partir de 2033 — LC 87/1996, art. 33, I)',
+                                  'Retirar o crédito do SPED'),
+    'Alíquota': ('Alíquota da compra em desacordo', 'Alíquota correta da operação', 'Conferir a alíquota da nota de compra'),
+    'DIFAL': ('DIFAL não lançado na compra de uso/consumo ou ativo', 'Ajuste do DIFAL na nota (C197 RO40000001/2)', 'Lançar o DIFAL'),
+    'PIS/COFINS': ('Crédito de PIS/COFINS em produto monofásico', 'Sem crédito de PIS/COFINS', 'Retirar o crédito de PIS/COFINS'),
+    'Cadastro': ('Tipo do item no cadastro (0200) diferente da operação', 'Tipo do item coerente com o uso (revenda, uso e consumo, ativo)',
+                 'Corrigir o tipo do item no cadastro (0200)'),
+}
+
+
+def _regra_simples(leg, info, es):
+    """Como o produto é tributado em RO, em uma frase."""
+    a = info.get('aliq') or (0, '', '', None)
+    if leg == 'S.T':
+        st = info.get('st') or {}
+        return f"Substituição tributária (CEST {st.get('cest', '')})" + (' · sai com CFOP 5405 e CST 60, sem ICMS' if es == 'S' else ' · entra com ICMS-ST')
+    if leg == 'Uso e consumo':
+        return 'Uso e consumo · sem crédito de ICMS'
+    if leg == 'Monofásico':
+        return 'Combustível · ICMS monofásico (CST 61)'
+    if leg in ('Isento', 'Redução de BC', 'Diferido', 'Suspenso'):
+        b = info.get('benef') or {}
+        t = {'Isento': 'Isento', 'Redução de BC': 'Redução de base', 'Diferido': 'Diferido', 'Suspenso': 'Suspenso'}[leg]
+        t += f" (Anexo {b.get('anexo', '')}, item {b.get('item', '')})" if b else ''
+        if leg == 'Redução de BC' and b.get('carga'):
+            t += f" · carga {_pc(b['carga'])}"
+        return t
+    t = f"Tributado · alíquota interna {_pc(a[0])}" if a and a[0] else 'Tributado'
+    if 'Fecoep' in str(a[1]):
+        t += ' (com 2% de Fecoep)'
+    rv = info.get('st_rev')
+    if rv:
+        t += f" · saiu da S.T{(' em ' + rv['revogado_em']) if rv.get('revogado_em') else ''}"
+    bc = info.get('benef_cond')
+    if bc:
+        t += f" · pode ter benefício do Anexo {bc['anexo']}, item {bc['item']}, conforme a operação"
+    sc = info.get('st_cest')
+    if sc:
+        seg = (getattr(AT._tabela_st()[2], 'TABELAS', {}).get(sc['tab'], {}) or {}).get('nome', '') or f"Tabela {sc['tab']}"
+        t += f" · é S.T só se for do segmento {seg.lower()} (CEST {sc['cest']})"
+    return t
+
+
+def _como_esta(es, it):
+    cf, cst = it.get('cfop') or '', (it.get('cst') or '').zfill(3) if it.get('cst') else ''
+    pre = ' · '.join(x for x in (f'CFOP {cf}' if cf else '', f'CST {cst}' if cst else '') if x)
+    icms = it.get('icms') or 0
+    if es == 'E':
+        return f"{pre} · " + (f"crédito de R$ {_fm(icms)}" if icms > 0 else 'sem crédito')
+    return f"{pre} · " + (f"ICMS {_pc(it.get('aliq') or 0)} (R$ {_fm(icms)})" if icms > 0 else 'sem ICMS')
+
+
+def _corrigir(tema, apont):
+    m = re.search(r'o (?:certo|correto) é (.+?)(?:\.(?:\s|$)|$)', apont or '')
+    if m:
+        return 'Corrigir para: ' + m.group(1).strip()
+    return PROBLEMAS.get(tema, ('', '', 'Conferir o apontamento'))[2]
+
+
 # ------------------------------------------------------------------ análise
 def analisar(texto, xml_caminhos=None):
     emp, notas, itens = ler_sped(texto)
@@ -520,7 +602,9 @@ def analisar(texto, xml_caminhos=None):
                 'st': round(it.get('st') or 0, 2), 'legenda': leg, 'cond': cond, 'res': res,
                 'tema': pior[0][1] if pior else '', 'apont': ' | '.join(a[2] for a in pior) if pior else aviso,
                 'base': ' | '.join(dict.fromkeys(a[3] for a in pior)) if pior else base_leg,
-                'impacto': round(sum(a[4] for a in ach if a[0] != 'Correto'), 2), 'fonte': it.get('fonte') or fonte})
+                'impacto': round(sum(a[4] for a in ach if a[0] != 'Correto'), 2), 'fonte': it.get('fonte') or fonte,
+                'cest': it.get('cest') or '', 'regra': _regra_simples(leg, info, n['es']), 'como': _como_esta(n['es'], it),
+                'corrigir': _corrigir(pior[0][1], pior[0][2]) if pior else (aviso or '')})
     return resumir(emp, linhas, sem_itens, simples, st_ver, lidos, erros_xml)
 
 
@@ -545,6 +629,25 @@ def resumir(emp, linhas, sem_itens, simples, st_ver, lidos, erros_xml):
             p['desc'], p['ncm'] = l['desc'], l['ncm']
             p['es'].add(l['es'])
     top = sorted(([v['desc'], v['ncm'], v['q'], round(v['r'], 2), ''.join(sorted(v['es']))] for v in prod.values()), key=lambda x: (-x[2], -x[3]))[:8]
+    pb = defaultdict(lambda: {'itens': 0, 'notas': set(), 'impacto': 0.0, 'bases': Counter(), 'prods': Counter(), 'ex': '', 'es': set()})
+    for l in linhas:
+        if l['res'] == 'Divergente':
+            g = pb[l['tema']]
+            g['itens'] += 1
+            g['notas'].add((l['es'], l['nf'], l['serie']))
+            g['impacto'] += max(l['impacto'], 0)
+            g['bases'][l['base'].split(' | ')[0]] += 1
+            g['prods'][l['desc'][:40]] += 1
+            g['es'].add(l['es'])
+            if not g['ex']:
+                g['ex'] = f"{l['desc']} (NCM {l['ncm']}{(' · CEST ' + l['cest']) if l.get('cest') else ''}) — NF {l['nf']}"
+    problemas = []
+    for t, g in sorted(pb.items(), key=lambda kv: -kv[1]['itens']):
+        tit, deve, acao = PROBLEMAS.get(t, (t or 'Outros', '', 'Conferir o apontamento'))
+        problemas.append({'tema': t, 'titulo': tit, 'deve': deve, 'acao': acao, 'itens': g['itens'], 'notas': len(g['notas']),
+                          'impacto': round(g['impacto'], 2), 'base': g['bases'].most_common(1)[0][0] if g['bases'] else '',
+                          'produtos': [p for p, _ in g['prods'].most_common(5)], 'exemplo': g['ex'],
+                          'lado': 'entradas e saídas' if len(g['es']) > 1 else ('entradas' if 'E' in g['es'] else 'saídas')})
     risco = round(sum(l['impacto'] for l in linhas if l['res'] != 'Correto' and l['impacto'] > 0), 2)
     amais = round(-sum(l['impacto'] for l in linhas if l['res'] != 'Correto' and l['impacto'] < 0), 2)
     return {
@@ -556,88 +659,68 @@ def resumir(emp, linhas, sem_itens, simples, st_ver, lidos, erros_xml):
         'legendas': [[k, leg_c[k]] for k in LEGENDAS if leg_c.get(k)],
         'tipos': sorted([[k, v[0], round(v[1], 2)] for k, v in tipos.items()], key=lambda x: -x[1]),
         'risco': risco, 'pago_a_mais': amais, 'sem_itens': sem_itens, 'simples': simples, 'por_es': es, 'top': top,
-        'xml_lidos': lidos, 'xml_erros': erros_xml, 'linhas': linhas,
+        'xml_lidos': lidos, 'xml_erros': erros_xml, 'linhas': linhas, 'problemas': problemas,
+        'notas_div': len({(l['es'], l['nf'], l['serie']) for l in linhas if l['res'] == 'Divergente'}),
     }
 
 
-# ------------------------------------------------------------------ HTML (painel animado; também é o que aparece no sistema)
+# ------------------------------------------------------------------ HTML (o que aparece no sistema; versão simples para a equipe)
 _CSS = r"""
-*{box-sizing:border-box}html,body{margin:0}body{font-family:"Segoe UI",system-ui,sans-serif;background:#eef1f7;color:#14203a;font-size:13px}
-.wrap{padding:22px 26px 30px;max-width:1600px;margin:0 auto}
-.hero{position:relative;overflow:hidden;border-radius:20px;padding:26px 30px;color:#fff;background:radial-gradient(900px 300px at 85% -40%,#3b82f6 0,transparent 60%),
- linear-gradient(120deg,#0b1736 0%,#13285a 55%,#1d3f8a 100%);display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center;box-shadow:0 18px 40px -22px #0b1736}
-.hero:after{content:"";position:absolute;right:-60px;bottom:-90px;width:320px;height:320px;border-radius:50%;border:40px solid rgba(255,255,255,.04)}
-.hero .id{display:flex;gap:16px;align-items:center}.hero img{width:64px;height:64px;border-radius:16px;background:#fff;padding:4px}
-.hero h1{margin:0;font-size:26px;letter-spacing:-.01em}.hero .emp{font-size:15px;font-weight:600;opacity:.95;margin-top:4px}
-.hero .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.pill{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);border-radius:20px;padding:4px 11px;font-size:11.5px}
-.gauge{position:relative;width:170px;height:170px}.gauge svg{transform:rotate(-90deg)}.gauge .c{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
-.gauge .c b{font-size:38px;font-weight:800;line-height:1}.gauge .c span{font-size:11px;opacity:.8;letter-spacing:.05em;text-transform:uppercase}
-.gauge circle.v{transition:stroke-dashoffset 1.4s cubic-bezier(.2,.8,.2,1)}
-.aviso{background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12;border-radius:12px;padding:10px 14px;margin:14px 0 0;font-size:12.5px}
-.kp{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin:16px 0}
-.k{background:#fff;border-radius:16px;padding:18px 18px 16px;box-shadow:0 1px 0 #e3e8f2,0 10px 24px -18px #1f2a44;position:relative;overflow:hidden;animation:sobe .6s ease both}
-.k:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
-.k .l{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#5a6785;font-weight:700;display:flex;align-items:center;gap:8px}
-.k .l i{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 14%,#fff);color:var(--c);font-style:normal;font-size:14px}
-.k .v{font-size:30px;font-weight:800;margin-top:10px;letter-spacing:-.02em}.k .s{font-size:12px;color:#5a6785;margin-top:4px}
-.k .bar2{display:flex;height:6px;border-radius:4px;overflow:hidden;background:#eef1f6;margin-top:10px}.k .bar2 i{display:block;height:6px;width:0;transition:width 1.2s ease}
-.g2{display:grid;grid-template-columns:1.1fr 1.5fr 1.1fr;gap:14px;margin-bottom:14px}.g3{display:grid;grid-template-columns:1.4fr 1fr;gap:14px;margin-bottom:14px}
-.card{background:#fff;border-radius:16px;padding:18px 20px;box-shadow:0 1px 0 #e3e8f2,0 10px 24px -18px #1f2a44;animation:sobe .6s ease both}
-.card h3{margin:0 0 14px;font-size:14px;display:flex;justify-content:space-between;align-items:baseline}.card h3 small{font-weight:500;color:#5a6785;font-size:11.5px}
-.es-row{margin:12px 0 4px}.es-row .t{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px}.es-row .t b{font-size:13px}
-.stk{display:flex;height:16px;border-radius:8px;overflow:hidden;background:#eef1f6}.stk i{display:block;height:16px;width:0;transition:width 1.2s ease;cursor:pointer}
-.lg2{display:flex;gap:14px;font-size:11.5px;color:#5a6785;margin-top:12px}.lg2 b{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
-.bar{display:grid;grid-template-columns:minmax(140px,240px) 1fr 44px 96px;align-items:center;gap:10px;margin:9px 0;font-size:12.5px;cursor:pointer}
-.bar .t{background:#eef1f6;border-radius:6px;height:12px;overflow:hidden}.bar i{display:block;height:12px;border-radius:6px;background:linear-gradient(90deg,#ef4444,#b91c1c);width:0;transition:width 1.2s ease}
-.bar b{text-align:right}.bar em{font-style:normal;color:#5a6785;text-align:right;font-size:11.5px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
-.tile{border-radius:12px;padding:12px 12px 10px;color:#fff;cursor:pointer;min-height:78px;display:flex;flex-direction:column;justify-content:space-between;transition:transform .15s}
-.tile:hover{transform:translateY(-2px)}.tile b{font-size:22px;font-weight:800}.tile span{font-size:11.5px;opacity:.95}
-.top{width:100%;border-collapse:collapse;font-size:12px}.top td{padding:7px 4px;border-bottom:1px solid #eef1f6}.top td.n{text-align:right;white-space:nowrap}
-.chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px;align-items:center}.ch{border:1px solid #d5dbe8;border-radius:20px;padding:6px 12px;font-size:12px;background:#fff;cursor:pointer;transition:all .15s}
-.ch:hover{border-color:#1e3a8a}.ch.on{background:#1e3a8a;color:#fff;border-color:#1e3a8a}
-.busca{margin-left:auto;border:1px solid #d5dbe8;border-radius:20px;padding:7px 14px;width:280px;font:inherit}
-table.it{width:100%;border-collapse:collapse;font-size:12px}table.it th{text-align:left;font-size:10.5px;text-transform:uppercase;color:#5a6785;padding:8px;border-bottom:1px solid #e3e8f2;position:sticky;top:0;background:#fff;z-index:1}
-table.it td{padding:8px;border-bottom:1px solid #eef1f6;vertical-align:top}table.it td.n{text-align:right;white-space:nowrap}table.it tr:hover td{background:#f8faff}
+*{box-sizing:border-box}html,body{margin:0}body{font-family:"Segoe UI",system-ui,sans-serif;background:#f3f5fa;color:#141b2d;font-size:13.5px;line-height:1.5}
+.wrap{padding:20px 26px 30px;max-width:1600px;margin:0 auto}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:14px}.top .id{display:flex;gap:14px;align-items:center}
+.top img{width:52px;height:52px;border-radius:14px;background:#fff;box-shadow:0 6px 16px -10px #1f2a44}
+.top h1{margin:0;font-size:21px}.top p{margin:2px 0 0;color:#5a6785;font-size:12.5px}
+.aviso{background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12;border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:12.5px}
+.kp{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:12px;margin-bottom:16px}
+.k{background:#fff;border-radius:16px;padding:14px 18px;box-shadow:0 1px 2px rgba(20,30,60,.05),0 10px 26px rgba(20,30,60,.06);animation:sobe .5s ease both}
+.k span{color:#5a6785;font-size:12.5px;display:block}.k b{font-size:26px;display:block}
+.k.big{display:flex;gap:16px;align-items:center}.k.big b.n{font-size:40px;line-height:1;color:#dc2626}.k.big b.n.ok{color:#16a34a}.k.big strong{font-size:16px;display:block}
+h2{font-size:15px;margin:6px 0 10px}
+.pb{background:#fff;border-radius:16px;margin-bottom:10px;box-shadow:0 1px 2px rgba(20,30,60,.05),0 10px 26px rgba(20,30,60,.06);border-left:6px solid #dc2626;
+ padding:14px 18px;display:grid;grid-template-columns:1fr 220px;gap:18px;cursor:pointer;transition:transform .12s;animation:sobe .5s ease both}
+.pb:hover{transform:translateY(-1px)}.pb.e{border-left-color:#f59e0b}
+.pb h3{font-size:15.5px;margin:0}.pb .q{display:grid;grid-template-columns:120px 1fr;gap:3px 10px;margin-top:8px;font-size:13px}.pb .q i{font-style:normal;color:#5a6785;font-weight:600}
+.pb .g{color:#15803d;font-weight:700}.pb .x{font-size:11.5px;color:#5a6785;margin-top:6px}
+.pb .rt{text-align:right}.pb .rt b{font-size:26px;display:block}.pb .rt span{color:#5a6785;font-size:12px;display:block}.pb .rt em{display:inline-block;margin-top:8px;color:#4f46e5;font-weight:700;font-style:normal}
+.ok0{background:#ecfdf5;border:1px solid #bbf7d0;color:#166534;border-radius:14px;padding:14px 18px;font-weight:600}
+.card{background:#fff;border-radius:16px;padding:16px 18px;box-shadow:0 1px 2px rgba(20,30,60,.05),0 10px 26px rgba(20,30,60,.06);margin-top:16px}
+.card h3{margin:0 0 10px;font-size:14px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px;align-items:center}.ch{border:1px solid #d5dbe8;border-radius:20px;padding:5px 12px;font-size:12px;background:#fff;cursor:pointer}
+.ch.on{background:#141733;color:#fff;border-color:#141733}.busca{margin-left:auto;border:1px solid #d5dbe8;border-radius:20px;padding:6px 14px;width:280px;font:inherit}
+table.it{width:100%;border-collapse:collapse;font-size:12.3px}table.it th{text-align:left;font-size:10.5px;text-transform:uppercase;color:#5a6785;padding:8px;border-bottom:1px solid #e3e8f2;position:sticky;top:0;background:#fff;z-index:1}
+table.it td{padding:8px;border-bottom:1px solid #eef1f6;vertical-align:top}table.it tr:hover td{background:#f8faff}
 .r{display:inline-block;padding:3px 9px;border-radius:10px;font-weight:700;font-size:11px;white-space:nowrap}.r.Dive{background:#fee2e2;color:#991b1b}.r.Corr{background:#dcfce7;color:#166534}
-.lg{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600;white-space:nowrap;color:#fff}.mut{color:#5a6785;font-size:11px}
-.es{font-size:10.5px;font-weight:700;color:#5a6785}.pg{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:12px;font-size:12px}
-.pg button{border:1px solid #d5dbe8;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
-@keyframes sobe{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-@media (max-width:1200px){.kp{grid-template-columns:repeat(3,1fr)}.g2,.g3{grid-template-columns:1fr}}
-@media print{body{background:#fff}.chips,.pg,.busca{display:none}.k,.card{animation:none;break-inside:avoid;box-shadow:0 0 0 1px #e3e8f2}table.it th{position:static}
- .hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.mut{color:#5a6785;font-size:11px}.es{font-size:10.5px;font-weight:700;color:#5a6785}.fix{color:#15803d;font-weight:600}
+.pg{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:12px;font-size:12px}.pg button{border:1px solid #d5dbe8;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
+.rod{font-size:11.5px;color:#5a6785;margin-top:12px}
+@keyframes sobe{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (max-width:1150px){.kp{grid-template-columns:1fr 1fr}.pb{grid-template-columns:1fr}}
+@media print{body{background:#fff}.chips,.pg,.busca{display:none}.k,.pb,.card{animation:none;break-inside:avoid;box-shadow:0 0 0 1px #e3e8f2}table.it th{position:static}}
 """
 
 _JS = r"""
-const D=JSON.parse(document.getElementById('dados').textContent);const L=D.linhas;const COR=D.cor;
-const F={es:'',res:'',leg:'',tema:'',q:''};let pg=0;const POR=100;
-const fm=v=>(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-const pc=v=>(v||0).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%';
+const D=JSON.parse(document.getElementById('dados').textContent);const L=D.linhas;
+const F={es:'',res:'',tema:'',q:''};let pg=0;const POR=100;
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function anima(){document.querySelectorAll('[data-t]').forEach(el=>{const t=+el.dataset.t,m=el.dataset.m,ini=performance.now();
- const f=n=>{const p=Math.min(1,(n-ini)/1100),v=t*(1-Math.pow(1-p,3));el.textContent=m==='1'?'R$ '+fm(v):m==='p'?Math.round(v)+'%':Math.round(v).toLocaleString('pt-BR');if(p<1)requestAnimationFrame(f)};requestAnimationFrame(f)});
- setTimeout(()=>{document.querySelectorAll('[data-w]').forEach(i=>i.style.width=i.dataset.w);const g=document.querySelector('.gauge circle.v');if(g)g.style.strokeDashoffset=g.dataset.o},90)}
-function vis(){const q=F.q.toLowerCase();return L.filter(l=>(!F.es||l.es===F.es)&&(!F.res||l.res===F.res)&&(!F.leg||l.legenda===F.leg)&&(!F.tema||l.tema===F.tema)&&
- (!q||(l.desc+' '+l.ncm+' '+l.nf+' '+l.cod+' '+l.cfop).toLowerCase().includes(q)))}
+function vis(){const q=F.q.toLowerCase();return L.filter(l=>(!F.es||l.es===F.es)&&(!F.res||l.res===F.res)&&(!F.tema||l.tema===F.tema)&&
+ (!q||(l.desc+' '+l.ncm+' '+l.nf+' '+l.cod+' '+l.cfop+' '+l.cest).toLowerCase().includes(q)))}
 function tab(){const v=vis(),n=Math.max(1,Math.ceil(v.length/POR));if(pg>=n)pg=n-1;const p=v.slice(pg*POR,pg*POR+POR);
  document.getElementById('tb').innerHTML=p.map(l=>`<tr><td class="es">${l.es==='E'?'ENTRADA':'SAÍDA'}<div class="mut">${l.mod==='65'?'NFC-e':'NF-e'}</div></td><td>${esc(l.nf)}<div class="mut">${esc(l.data)}</div></td>
- <td>${esc(l.desc)}<div class="mut">${esc(l.cod)}${l.fonte==='XML'?' · item do XML':''}</div></td><td>${esc(l.ncm)}</td><td>${esc(l.cst)}</td><td>${esc(l.cfop)}</td>
- <td class="n">${l.aliq?pc(l.aliq):'—'}</td><td class="n">${l.icms?'R$ '+fm(l.icms):'—'}</td><td><span class="lg" style="background:${COR[l.legenda]||'#64748b'}">${esc(l.legenda)}</span></td>
- <td><span class="r ${l.res.slice(0,4)}">${l.res}</span></td><td>${esc(l.apont||'')}${l.cond?`<div class="mut">Condicional: ${esc(l.cond)}</div>`:''}<div class="mut">${esc(l.base)}</div></td></tr>`).join('')||'<tr><td colspan="11" class="mut">Nenhum item com esse filtro.</td></tr>';
+ <td>${esc(l.desc)}<div class="mut">${esc(l.cod)}${l.fonte==='XML'?' · item do XML':''}</div></td><td>${esc(l.ncm)}${l.cest?`<div class="mut">CEST ${esc(l.cest)}</div>`:''}</td>
+ <td>${esc(l.regra)}</td><td>${esc(l.como)}</td><td><span class="r ${l.res.slice(0,4)}">${l.res}</span></td>
+ <td>${l.res==='Divergente'?`<span class="fix">${esc(l.corrigir)}</span><div class="mut">${esc(l.apont)}</div><div class="mut">${esc(l.base)}</div>`:`<span class="mut">${esc(l.corrigir||'')}</span>`}</td></tr>`).join('')
+ ||'<tr><td colspan="8" class="mut">Nenhum item com esse filtro.</td></tr>';
  document.getElementById('pgi').textContent=`${v.length.toLocaleString('pt-BR')} item(ns) · página ${pg+1} de ${n}`}
-function filtra(k,v){F[k]=F[k]===v?'':v;document.querySelectorAll('.ch[data-f]').forEach(c=>c.classList.toggle('on',F[c.dataset.f]===c.dataset.v&&c.dataset.v!==''));pg=0;tab();
- if(k!=='q')document.getElementById('itens').scrollIntoView({behavior:'smooth',block:'start'})}
-document.querySelectorAll('[data-f]').forEach(c=>c.onclick=()=>filtra(c.dataset.f,c.dataset.v));
-document.querySelectorAll('[data-es2]').forEach(c=>c.onclick=()=>{F.es='';F.res='';filtra('es',c.dataset.es2);if(c.dataset.r){F.res=c.dataset.r;tab()}});
+function marca(){document.querySelectorAll('.ch[data-f]').forEach(c=>c.classList.toggle('on',F[c.dataset.f]===c.dataset.v&&c.dataset.v!==''))}
+function filtra(k,v,rola){F[k]=F[k]===v?'':v;marca();pg=0;tab();if(rola)document.getElementById('itens').scrollIntoView({behavior:'smooth',block:'start'})}
+document.querySelectorAll('.ch[data-f]').forEach(c=>c.onclick=()=>filtra(c.dataset.f,c.dataset.v,false));
+document.querySelectorAll('.pb[data-tema]').forEach(c=>c.onclick=()=>{F.res='';F.tema='';filtra('tema',c.dataset.tema,true)});
 document.getElementById('q').oninput=e=>{F.q=e.target.value;pg=0;tab()};
 document.getElementById('ant').onclick=()=>{if(pg>0){pg--;tab()}};document.getElementById('prox').onclick=()=>{pg++;tab()};
-anima();tab();
+F.res=D.temDiv?'Divergente':'';marca();tab();
 """
 
-COR_RES = {'Correto': '#16a34a', 'Divergente': '#dc2626'}
-COR_LEG = {'S.T': '#2563eb', 'Tributado': '#475569', 'Uso e consumo': '#9333ea', 'Redução de BC': '#0d9488', 'Isento': '#b45309', 'Diferido': '#7c3aed',
-           'Suspenso': '#be185d', 'Monofásico': '#0f766e'}
 ICONE = ''      # caminho do ícone do módulo (o Electron passa com --icone; dentro do pacote o renderer não fica acessível ao Python)
 
 
@@ -657,97 +740,69 @@ def _mil(n):
 
 def gerar_html(res, pdf=False):
     e = _h.escape
-    tot = max(res['itens'], 1)
     rc = res['resultado']
-    pct = rc['Correto'] / tot * 100
-    circ = 2 * 3.14159 * 70
-    gauge = (f'<div class="gauge"><svg width="170" height="170" viewBox="0 0 170 170"><circle cx="85" cy="85" r="70" fill="none" stroke="rgba(255,255,255,.14)" '
-             f'stroke-width="14"/><circle class="v" cx="85" cy="85" r="70" fill="none" stroke="#4ade80" stroke-width="14" stroke-linecap="round" '
-             f'stroke-dasharray="{circ:.1f}" stroke-dashoffset="{circ if not pdf else circ * (1 - pct / 100):.1f}" data-o="{circ * (1 - pct / 100):.1f}"/></svg>'
-             f'<div class="c"><div><b data-t="{pct:.0f}" data-m="p">{pct:.0f}%</b><br><span>conformidade</span></div></div></div>')
-    pe, ps = res['por_es']['E'], res['por_es']['S']
-
-    def es_row(rot, d, k):
-        t = max(d['Correto'] + d['Divergente'], 1)
-        return (f'<div class="es-row"><div class="t"><span>{rot}</span><b>{_mil(d["Correto"] + d["Divergente"])} itens</b></div><div class="stk">'
-                f'<i data-es2="{k}" data-r="Correto" data-w="{d["Correto"] / t * 100:.2f}%" style="background:#16a34a"></i>'
-                f'<i data-es2="{k}" data-r="Divergente" data-w="{d["Divergente"] / t * 100:.2f}%" style="background:#dc2626"></i></div>'
-                f'<div class="lg2"><span><b style="background:#16a34a"></b>{_mil(d["Correto"])} corretos</span>'
-                f'<span><b style="background:#dc2626"></b>{_mil(d["Divergente"])} divergentes</span></div></div>')
-    mx = max([t[1] for t in res['tipos']] or [1])
-    barras = ''.join(f'<div class="bar" data-f="tema" data-v="{e(t[0])}"><span>{e(t[0])}</span><span class="t"><i data-w="{t[1] / mx * 100:.1f}%"></i></span>'
-                     f'<b>{_mil(t[1])}</b><em>{("R$ " + _fm(t[2])) if t[2] else "—"}</em></div>' for t in res['tipos'][:10]) \
-        or '<div class="mut">Nenhuma divergência. 🎉</div>'
-    tiles = ''.join(f'<div class="tile" data-f="leg" data-v="{e(k)}" style="background:linear-gradient(135deg,{COR_LEG.get(k, "#64748b")},'
-                    f'{COR_LEG.get(k, "#64748b")}cc)"><b data-t="{q}">{_mil(q)}</b><span>{e(k)}{(" · " + LEG_ANEXO[k]) if k in LEG_ANEXO else ""}</span></div>'
-                    for k, q in res['legendas'])
-    top = ''.join(f'<tr><td>{e(t[0][:48])}<div class="mut">NCM {e(t[1])} · {"entradas e saídas" if len(t[4]) > 1 else ("entrada" if t[4] == "E" else "saída")}</div></td>'
-                  f'<td class="n"><b>{t[2]}</b></td><td class="n">{("R$ " + _fm(t[3])) if t[3] else "—"}</td></tr>' for t in res['top']) \
-        or '<tr><td class="mut">Nenhum produto com divergência.</td></tr>'
+    div = rc['Divergente']
     avisos = []
     if res['sem_itens']:
         avisos.append(f'{_mil(len(res["sem_itens"]))} nota(s) de saída não têm os itens no SPED e os XMLs delas não foram selecionados: ficaram fora '
                       'da auditoria item a item. Selecione os XMLs das NF-e e NFC-e de saída do período.')
     if res['simples']:
         avisos.append(f"{res['simples']} item(ns) com CSOSN ficaram fora: esta auditoria é para empresas do Lucro Real e do Presumido.")
-    dados = json.dumps({'linhas': res['linhas'] if not pdf else [], 'cor': COR_LEG}, ensure_ascii=False).replace('</', '<\\/')
-
-    def k(c, ic, l, v, s, m='0', barra=''):
-        return (f'<div class="k" style="--c:{c}"><div class="l"><i>{ic}</i>{l}</div><div class="v" data-t="{v}" data-m="{m}">'
-                f'{("R$ " + _fm(v)) if m == "1" else _mil(v)}</div><div class="s">{s}</div>{barra}</div>')
-    split = (f'<div class="bar2"><i data-w="{res["entradas"] / tot * 100:.2f}%" style="background:#6366f1"></i>'
-             f'<i data-w="{res["saidas"] / tot * 100:.2f}%" style="background:#06b6d4"></i></div>')
-    kpis = (k('#1e3a8a', '▤', 'Itens auditados', res['itens'], f"{_mil(res['entradas'])} entradas · {_mil(res['saidas'])} saídas", barra=split)
-            + k('#16a34a', '✓', 'Corretos', rc['Correto'], f'{pct:.1f}% dos itens'.replace('.', ','))
-            + k('#dc2626', '!', 'Divergentes', rc['Divergente'], f'{100 - pct:.1f}% dos itens'.replace('.', ','))
-            + k('#7c3aed', 'R$', 'ICMS em risco', res['risco'], 'débito a menor + crédito indevido', '1')
-            + k('#0891b2', '↺', 'ICMS pago a mais', res['pago_a_mais'], 'débito indevido (ex.: S.T com ICMS próprio)', '1'))
+    kpis = (f'<div class="k big"><b class="n{" ok" if not div else ""}">{_mil(div)}</b><div><strong>{"itens com problema" if div else "nenhum item com problema"}</strong>'
+            f'<span>em {_mil(res["notas_div"])} nota(s) · {_mil(rc["Correto"])} itens corretos de {_mil(res["itens"])}</span></div></div>'
+            f'<div class="k"><span>Problemas diferentes</span><b>{len(res["problemas"])}</b></div>'
+            f'<div class="k"><span>ICMS que pode ter faltado</span><b>R$ {_fm(res["risco"])}</b></div>'
+            f'<div class="k"><span>ICMS pago a mais</span><b>R$ {_fm(res["pago_a_mais"])}</b></div>')
+    cards = ''
+    for p in res['problemas']:
+        prods = ', '.join(p['produtos'][:4])
+        cards += (f'<div class="pb{" e" if p["lado"] == "entradas" else ""}" data-tema="{e(p["tema"])}"><div><h3>{e(p["titulo"])}</h3><div class="q">'
+                  f'<i>Onde</i><span>{e(p["lado"].capitalize())}</span>'
+                  f'<i>Como deve ser</i><span class="g">{e(p["deve"])}</span>'
+                  f'<i>O que fazer</i><span>{e(p["acao"])}</span>'
+                  f'<i>Produtos</i><span>{e(prods)}</span>'
+                  f'<i>Base legal</i><span>{e(p["base"])}</span></div>'
+                  f'<div class="x">Ex.: {e(p["exemplo"])}</div></div>'
+                  f'<div class="rt"><b>{_mil(p["itens"])} ite{"m" if p["itens"] == 1 else "ns"}</b><span>em {_mil(p["notas"])} nota(s)</span>'
+                  + (f'<span>ICMS a menor ≈ R$ {_fm(p["impacto"])}</span>' if p['impacto'] else '')
+                  + ('' if pdf else '<em>Ver os itens →</em>') + '</div></div>')
+    if not cards:
+        cards = '<div class="ok0">Nenhum problema encontrado: todos os itens batem com a regra do produto no RICMS/RO.</div>'
     if pdf:
         sel = [l for l in res['linhas'] if l['res'] == 'Divergente'][:5000]
         corpo = ''.join(f'<tr><td class="es">{"ENTRADA" if l["es"] == "E" else "SAÍDA"}</td><td>{e(l["nf"])}<div class="mut">{e(l["data"])}</div></td>'
-                        f'<td>{e(l["desc"])}</td><td>{e(l["ncm"])}</td><td>{e(l["cst"])}</td><td>{e(l["cfop"])}</td>'
-                        f'<td><span class="lg" style="background:{COR_LEG.get(l["legenda"], "#64748b")}">{e(l["legenda"])}</span></td>'
-                        f'<td>{e(l["apont"])}<div class="mut">{e(l["base"])}</div></td></tr>' for l in sel)
-        tabela = (f'<div class="card" id="itens"><h3>Itens divergentes <small>{_mil(len(sel))}</small></h3><table class="it"><thead><tr><th>E/S</th><th>NF</th>'
-                  '<th>Produto</th><th>NCM</th><th>CST</th><th>CFOP</th><th>Legenda</th><th>Apontamento · base legal</th></tr></thead>'
-                  f'<tbody>{corpo or "<tr><td colspan=8 class=mut>Nenhum item divergente.</td></tr>"}</tbody></table></div>')
+                        f'<td>{e(l["desc"])}<div class="mut">NCM {e(l["ncm"])}</div></td><td>{e(l["regra"])}</td><td>{e(l["como"])}</td>'
+                        f'<td><span class="fix">{e(l["corrigir"])}</span><div class="mut">{e(l["base"])}</div></td></tr>' for l in sel)
+        tabela = (f'<div class="card" id="itens"><h3>Itens com problema ({_mil(len(sel))})</h3><table class="it"><thead><tr><th>E/S</th><th>NF</th>'
+                  '<th>Produto</th><th>Regra do produto</th><th>Como está</th><th>O que corrigir</th></tr></thead>'
+                  f'<tbody>{corpo or "<tr><td colspan=6 class=mut>Nenhum item com problema.</td></tr>"}</tbody></table></div>')
     else:
         chips = ''.join(f'<span class="ch" data-f="es" data-v="{v}">{t}</span>' for v, t in (('E', 'Entradas'), ('S', 'Saídas')))
         chips += ''.join(f'<span class="ch" data-f="res" data-v="{r}">{r} {_mil(rc[r])}</span>' for r in ('Divergente', 'Correto'))
-        chips += ''.join(f'<span class="ch" data-f="leg" data-v="{e(lg)}">{e(lg)}</span>' for lg, _q in res['legendas'])
-        tabela = (f'<div class="card" id="itens"><h3>Itens auditados <small>clique nos gráficos para filtrar</small></h3><div class="chips">{chips}'
-                  '<input class="busca" id="q" placeholder="buscar produto, NCM, código ou NF"></div>'
-                  '<div style="overflow:auto;max-height:72vh"><table class="it"><thead><tr><th>E/S</th><th>NF</th><th>Produto</th><th>NCM</th><th>CST</th><th>CFOP</th>'
-                  '<th>Alíq.</th><th>ICMS</th><th>Legenda</th><th>Resultado</th><th>Apontamento · condicional · base legal</th></tr></thead><tbody id="tb"></tbody></table></div>'
+        tabela = (f'<div class="card" id="itens"><h3>Itens</h3><div class="chips">{chips}'
+                  '<input class="busca" id="q" placeholder="buscar produto, NCM, CEST, código ou NF"></div>'
+                  '<div style="overflow:auto;max-height:72vh"><table class="it"><thead><tr><th>E/S</th><th>NF</th><th>Produto</th><th>NCM</th>'
+                  '<th>Regra do produto (RICMS/RO)</th><th>Como está na nota / SPED</th><th>Resultado</th><th>O que corrigir</th></tr></thead><tbody id="tb"></tbody></table></div>'
                   '<div class="pg"><span id="pgi"></span><button id="ant">‹ anterior</button><button id="prox">próxima ›</button></div></div>')
-    fontes = f"S.T: Anexo VI até o {e(res['versao_st'])}"
-    if res['versao_benef']:
-        fontes += ' · ' + e(res['versao_benef'])
+    campos = ('es', 'mod', 'nf', 'data', 'desc', 'cod', 'fonte', 'ncm', 'cest', 'regra', 'como', 'res', 'corrigir', 'apont', 'base', 'tema', 'cfop')
+    dados = json.dumps({'linhas': [] if pdf else [{k: l.get(k, '') for k in campos} for l in res['linhas']], 'temDiv': bool(div)},
+                       ensure_ascii=False).replace('</', '<\\/')
+    fontes = f"S.T: Anexo VI até o {e(res['versao_st'])}" + (f" · {e(res['versao_benef'])}" if res['versao_benef'] else '') + ' · alíquotas: Lei 688/96, art. 27'
     ico = _icone()
-    fixo = ('<script>document.querySelectorAll("[data-w]").forEach(i=>i.style.width=i.dataset.w)</script>' if pdf else '')
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Auditoria do SPED Fiscal · {e(res['empresa'])}</title><style>{_CSS}</style></head>
 <body><div class="wrap">
-<div class="hero"><div><div class="id">{f'<img src="{ico}" alt="">' if ico else ''}<div><h1>Auditoria do SPED Fiscal</h1>
-<div class="emp">{e(res['empresa'])}</div></div></div><div class="meta"><span class="pill">CNPJ {e(res['cnpj'])}</span><span class="pill">IE {e(res['ie'])}</span>
-<span class="pill">{e(res['periodo'])}</span><span class="pill">RICMS/RO · Dec. 22.721/2018</span></div>
-<div class="meta"><span class="pill" style="opacity:.8">{fontes} · alíquotas: Lei 688/96, art. 27</span></div></div>{gauge}</div>
+<div class="top"><div class="id">{f'<img src="{ico}" alt="">' if ico else ''}<div><h1>Auditoria do SPED Fiscal · {e(res['empresa'])}</h1>
+<p>CNPJ {e(res['cnpj'])} · IE {e(res['ie'])} · {e(res['periodo'])} · entradas e saídas conferidas com o RICMS/RO. Cada problema vem explicado e com o que corrigir.</p></div></div></div>
 {''.join(f'<div class="aviso">{e(a)}</div>' for a in avisos)}
 <div class="kp">{kpis}</div>
-<div class="g2"><div class="card"><h3>Entradas × Saídas <small>resultado por lado</small></h3>{es_row('Entradas (NF-e)', pe, 'E')}{es_row('Saídas (NF-e e NFC-e)', ps, 'S')}</div>
-<div class="card"><h3>Divergências por tipo <small>itens · ICMS em risco</small></h3>{barras}</div>
-<div class="card"><h3>Produtos com mais divergências <small>itens · risco</small></h3><table class="top">{top}</table></div></div>
-<div class="g3"><div class="card"><h3>Legenda pelo RICMS/RO <small>como cada produto é tributado em RO</small></h3><div class="tiles">{tiles}</div></div>
-<div class="card"><h3>Como ler <small></small></h3><div class="mut" style="font-size:12.5px;line-height:1.6">
-<b style="color:#166534">Correto</b>: a nota bate com a regra geral do produto ou com a exceção mostrada na CONDICIONAL.<br>
-<b style="color:#991b1b">Divergente</b>: a nota não bate com nenhuma das duas — o apontamento diz o que seria o certo.<br>
-<b>Legenda</b>: como o NCM é tributado em RO (S.T, isento, redução, diferido, suspenso, monofásico ou tributado).<br>
-Só textos vigentes: revogados e redações anteriores ficam fora. Nada no SPED é alterado.</div></div></div>
-{tabela}</div>
-<script type="application/json" id="dados">{dados}</script>{'' if pdf else f'<script>{_JS}</script>'}{fixo}
+<h2>{"O que precisa ser corrigido" if res['problemas'] else "Resultado"}</h2>{cards}
+{tabela}
+<p class="rod">{fontes} · Só textos vigentes (revogados e redações anteriores ficam fora) · Nada no SPED é alterado · gerado pelo FiscoCont+</p></div>
+<script type="application/json" id="dados">{dados}</script>{'' if pdf else f'<script>{_JS}</script>'}
 </body></html>"""
 
 
-# ------------------------------------------------------------------ Excel (modelo da planilha da equipe: aba "Relatorio")
+# ------------------------------------------------------------------ Excel (linguagem simples: Resumo, Problemas, Itens)
 def gerar_xlsx(res, caminho):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -759,83 +814,78 @@ def gerar_xlsx(res, caminho):
     B = Font(name='Calibri', size=10, bold=True)
     BD = Border(bottom=Side(style='thin', color='E5E7EB'))
     RES = {'Divergente': ('FDE2E2', '991B1B'), 'Correto': ('E7F6EC', '166534')}
+    AW = Alignment(vertical='top', wrap_text=True)
+
+    def cab(ws, cols, wid, linha=1):
+        for j, (c, w) in enumerate(zip(cols, wid), 1):
+            x = ws.cell(linha, j, c)
+            x.font, x.fill = HF, HDR
+            x.alignment = Alignment(vertical='center', wrap_text=True)
+            ws.column_dimensions[get_column_letter(j)].width = w
+        ws.row_dimensions[linha].height = 22
     # ---- Resumo
     ws = wb.active
     ws.title = 'Resumo'
     ws.sheet_view.showGridLines = False
-    ws['A1'] = 'Auditoria do SPED Fiscal'
+    ws['A1'] = f"Auditoria do SPED Fiscal · {res['empresa']}"
     ws['A1'].font = Font(name='Calibri', size=14, bold=True, color='1F2937')
-    ws['A2'] = f"{res['empresa']} · CNPJ {res['cnpj']} · {res['periodo']}"
-    ws['A3'] = (f"Regras: RICMS/RO (Dec. 22.721/2018) — S.T consolidada até o {res['versao_st']}"
-                + (f" · benefícios {res['versao_benef']}" if res['versao_benef'] else ' · benefícios (Anexos I, II, III e V) ainda não carregados')
-                + ' · alíquotas: Lei 688/96, art. 27 · gerado pelo FiscoCont+')
+    ws['A2'] = f"CNPJ {res['cnpj']} · IE {res['ie']} · {res['periodo']}"
+    ws['A3'] = 'Como usar: a aba "Problemas" mostra cada tipo de erro e o que fazer; a aba "Itens" traz item a item, com filtro em "Resultado".'
     for c in ('A2', 'A3'):
         ws[c].font = Font(name='Calibri', size=10, color='6B7280')
-
-    def tab(r0, titulo, linhas, cols, fmts):
-        ws.cell(r0, 1, titulo).font = Font(name='Calibri', size=11, bold=True, color='1F2937')
-        for j, c in enumerate(cols, 1):
-            x = ws.cell(r0 + 1, j, c)
-            x.font, x.fill = HF, HDR
-            x.alignment = Alignment(horizontal='left' if j == 1 else 'right')
-        for i, l in enumerate(linhas):
-            for j, v in enumerate(l, 1):
-                x = ws.cell(r0 + 2 + i, j, v)
-                x.font, x.border = F, BD
-                if j > 1:
-                    x.alignment = Alignment(horizontal='right')
-                    x.number_format = fmts[j - 2]
-        return r0 + 2 + len(linhas) + 1
-
-    rc, tot = res['resultado'], max(res['itens'], 1)
-    lin = [[k, rc[k], rc[k] / tot] for k in ('Correto', 'Divergente')] + [['Total', res['itens'], 1]]
-    r = tab(5, 'Resultado', lin, ['Resultado', 'Itens', '%'], ['#,##0', '0.0%'])
-    for i, k in enumerate(('Correto', 'Divergente')):
-        bg, fg = RES[k]
-        ws.cell(7 + i, 1).fill = PatternFill('solid', fgColor=bg)
-        ws.cell(7 + i, 1).font = Font(name='Calibri', size=10, bold=True, color=fg)
-    ws.cell(9, 1).font = B
-    ws.cell(9, 2).font = B
-    pe, ps = res['por_es']['E'], res['por_es']['S']
-    r = tab(r, 'Entradas × Saídas', [['Entradas (NF-e)', pe['Correto'], pe['Divergente']], ['Saídas (NF-e e NFC-e)', ps['Correto'], ps['Divergente']]],
-            ['', 'Corretos', 'Divergentes'], ['#,##0', '#,##0'])
-    r = tab(r, 'Totais', [['Itens auditados', res['itens'], ''],
-                          ['ICMS em risco (débito a menor + crédito indevido)', res['risco'], ''], ['ICMS pago a mais', res['pago_a_mais'], ''],
-                          ['Notas de saída sem itens (sem C170 e sem XML)', len(res['sem_itens']), '']], ['', 'Valor', ''], ['#,##0.##', '@'])
-    r = tab(r, 'Divergências por tipo', [[t[0], t[1], t[2]] for t in res['tipos']] or [['Nenhuma divergência', 0, 0]],
-            ['Tipo', 'Itens', 'ICMS em risco (R$)'], ['#,##0', '#,##0.00'])
-    r = tab(r, 'Por legenda (RICMS/RO)', [[f"{k}{(' (' + LEG_ANEXO[k] + ')') if k in LEG_ANEXO else ''}", q] for k, q in res['legendas']],
-            ['Legenda', 'Itens'], ['#,##0'])
-    r = tab(r, 'Produtos com mais divergências', [[f'{t[0]} (NCM {t[1]})', t[2], t[3]] for t in res['top']] or [['Nenhum', 0, 0]],
-            ['Produto', 'Itens', 'ICMS em risco (R$)'], ['#,##0', '#,##0.00'])
+    rc = res['resultado']
+    linhas = [('Itens conferidos', res['itens'], '#,##0'), ('Itens corretos', rc['Correto'], '#,##0'), ('Itens com problema', rc['Divergente'], '#,##0'),
+              ('Notas com problema', res['notas_div'], '#,##0'), ('Problemas diferentes', len(res['problemas']), '#,##0'),
+              ('ICMS que pode ter faltado (R$)', res['risco'], '#,##0.00'), ('ICMS pago a mais (R$)', res['pago_a_mais'], '#,##0.00'),
+              ('Notas de saída sem itens (sem C170 e sem XML)', len(res['sem_itens']), '#,##0')]
+    for i, (t, v, f) in enumerate(linhas, 5):
+        ws.cell(i, 1, t).font = F
+        x = ws.cell(i, 2, v)
+        x.font, x.number_format = B, f
+        ws.cell(i, 1).border = ws.cell(i, 2).border = BD
+    for i, k in ((6, 'Correto'), (7, 'Divergente')):
+        ws.cell(i, 1).fill = PatternFill('solid', fgColor=RES[k][0])
+    ws.cell(len(linhas) + 6, 1, f"Regras: RICMS/RO (Dec. 22.721/2018) — S.T até o {res['versao_st']}"
+            + (f" · {res['versao_benef']}" if res['versao_benef'] else '') + ' · alíquotas: Lei 688/96, art. 27 · gerado pelo FiscoCont+').font = \
+        Font(name='Calibri', size=9, color='6B7280')
     ws.column_dimensions['A'].width = 52
-    ws.column_dimensions['B'].width = 14
-    ws.column_dimensions['C'].width = 20
-    # ---- Relatorio (as 8 colunas do modelo + RESULTADO, APONTAMENTO, BASE LEGAL)
-    ws = wb.create_sheet('Relatorio')
+    ws.column_dimensions['B'].width = 18
+    # ---- Problemas
+    ws = wb.create_sheet('Problemas')
     ws.sheet_view.showGridLines = False
-    cols = ['NF', 'COD_ITEM', 'DESCRICAO', 'NCM', 'CST', 'CFOP', 'LEGENDA', 'CONDICIONAL', 'RESULTADO', 'APONTAMENTO', 'BASE LEGAL']
-    wid = [10, 14, 44, 10, 6, 7, 15, 50, 12, 70, 40]
-    for j, (c, w) in enumerate(zip(cols, wid), 1):
-        x = ws.cell(1, j, c)
-        x.font, x.fill = HF, HDR
-        x.alignment = Alignment(vertical='center')
-        ws.column_dimensions[get_column_letter(j)].width = w
-    ws.row_dimensions[1].height = 20
-    fills = {k: (PatternFill('solid', fgColor=v[0]), Font(name='Calibri', size=10, bold=True, color=v[1])) for k, v in RES.items()}
-    al_w = Alignment(vertical='top', wrap_text=True)
-    al_t = Alignment(vertical='top')
-    for i, l in enumerate(res['linhas'], 2):
-        vals = [l['nf'], l['cod'], l['desc'], l['ncm'], l['cst'], l['cfop'], l['legenda'], l['cond'], l['res'], l['apont'], l['base']]
+    cab(ws, ['Problema', 'Onde', 'Como deve ser', 'O que fazer', 'Itens', 'Notas', 'ICMS a menor (R$)', 'Produtos (exemplos)', 'Base legal'],
+        [46, 14, 44, 40, 8, 8, 16, 50, 46])
+    for i, p in enumerate(res['problemas'], 2):
+        vals = [p['titulo'], p['lado'], p['deve'], p['acao'], p['itens'], p['notas'], p['impacto'], ', '.join(p['produtos']), p['base']]
         for j, v in enumerate(vals, 1):
             x = ws.cell(i, j, v)
-            x.font, x.border = F, BD
-            x.alignment = al_w if j in (8, 10, 11) else al_t
-        f, fo = fills[l['res']]
-        x = ws.cell(i, 9)
-        x.fill, x.font = f, fo
+            x.font, x.border, x.alignment = (B if j == 1 else F), BD, AW
+        ws.cell(i, 7).number_format = '#,##0.00'
+    if not res['problemas']:
+        ws.cell(2, 1, 'Nenhum problema encontrado.').font = B
     ws.freeze_panes = 'A2'
-    ws.auto_filter.ref = f"A1:K{max(len(res['linhas']) + 1, 2)}"
+    # ---- Itens
+    ws = wb.create_sheet('Itens')
+    ws.sheet_view.showGridLines = False
+    cols = ['NF', 'Data', 'Entrada/Saída', 'Código', 'Produto', 'NCM', 'CEST', 'Regra do produto (RICMS/RO)', 'Como está na nota / SPED', 'Resultado',
+            'O que corrigir', 'Detalhe', 'Base legal']
+    cab(ws, cols, [10, 11, 12, 14, 40, 11, 11, 44, 34, 12, 44, 60, 40])
+    fills = {k: (PatternFill('solid', fgColor=v[0]), Font(name='Calibri', size=10, bold=True, color=v[1])) for k, v in RES.items()}
+    ordem = sorted(res['linhas'], key=lambda l: (l['res'] != 'Divergente', l['tema'], l['nf']))
+    for i, l in enumerate(ordem, 2):
+        dv = l['res'] == 'Divergente'
+        vals = [l['nf'], l['data'], 'Entrada' if l['es'] == 'E' else 'Saída', l['cod'], l['desc'], l['ncm'], l.get('cest', ''), l['regra'], l['como'],
+                l['res'], l['corrigir'] if dv else (l['corrigir'] or '—'), l['apont'] if dv else '', l['base']]
+        for j, v in enumerate(vals, 1):
+            x = ws.cell(i, j, v)
+            x.font, x.border, x.alignment = F, BD, AW
+        f, fo = fills[l['res']]
+        x = ws.cell(i, 10)
+        x.fill, x.font = f, fo
+        if dv:
+            ws.cell(i, 11).font = Font(name='Calibri', size=10, bold=True, color='166534')
+    ws.freeze_panes = 'A2'
+    ws.auto_filter.ref = f"A1:M{max(len(ordem) + 1, 2)}"
     ws.page_setup.orientation = 'landscape'
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
@@ -843,10 +893,7 @@ def gerar_xlsx(res, caminho):
     if res['sem_itens']:
         ws = wb.create_sheet('Notas sem itens')
         ws.sheet_view.showGridLines = False
-        for j, (c, w) in enumerate(zip(['E/S', 'Modelo', 'NF', 'Data', 'Chave', 'Valor'], [6, 8, 10, 12, 48, 14]), 1):
-            x = ws.cell(1, j, c)
-            x.font, x.fill = HF, HDR
-            ws.column_dimensions[get_column_letter(j)].width = w
+        cab(ws, ['E/S', 'Modelo', 'NF', 'Data', 'Chave', 'Valor'], [6, 8, 10, 12, 48, 14])
         for i, n in enumerate(res['sem_itens'], 2):
             for j, v in enumerate([n['es'], n['mod'], n['num'], n['data'], n['chave'], n['vl']], 1):
                 x = ws.cell(i, j, v)
