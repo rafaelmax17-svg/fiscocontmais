@@ -216,26 +216,30 @@ function LerTela([IntPtr]$h, [int]$fx = 0, $recorte = $null) {
 # Onde está a janela "Outros Lançamentos" na última leitura da tela inteira: do título até os botões Cancelar/Gravar.
 # Lendo só esse pedaço ampliado, o OCR lê melhor os campos estreitos (data e valor encostados na borda).
 function AreaDaJanelaLanc() {
-  $res = $script:ultimaOcr; $g = $script:ultimaGeo
-  if (-not $res -or -not $g) { return $null }
-  $tit = $null; $btn = $null
-  foreach ($ln in $res.Lines) {
-    if (-not $ln.Words -or $ln.Words.Count -lt 1) { continue }
-    $n = Norm $ln.Text
-    if (-not $tit -and $n.Contains((Norm 'Outros Lanc'))) { $tit = $ln.Words[0].BoundingRect }
-    if ($n -eq (Norm 'Cancelar') -or $n -eq (Norm 'Gravar')) {
-      $wd = $ln.Words[$ln.Words.Count - 1].BoundingRect
-      if (-not $btn -or ($wd.X + $wd.Width) -gt ($btn.X + $btn.Width)) { $btn = $wd }
+  try {
+    $res = $script:ultimaOcr; $g = $script:ultimaGeo
+    if (-not $res -or -not $g) { return $null }
+    $tit = $null; $btn = $null
+    foreach ($ln in @($res.Lines | ForEach-Object { $_ })) {
+      # a lista de palavras do OCR (WinRT) não aceita índice no PowerShell: vira um array comum antes
+      $ws = @($ln.Words | ForEach-Object { $_ })
+      if ($ws.Count -lt 1) { continue }
+      $n = Norm ([string]$ln.Text)
+      if (-not $tit -and $n.Contains((Norm 'Outros Lanc'))) { $tit = $ws[0].BoundingRect }
+      if ($n -eq (Norm 'Cancelar') -or $n -eq (Norm 'Gravar')) {
+        $wd = $ws[$ws.Count - 1].BoundingRect
+        if (-not $btn -or ([double]$wd.X + [double]$wd.Width) -gt ([double]$btn.X + [double]$btn.Width)) { $btn = $wd }
+      }
     }
-  }
-  if (-not $tit -or -not $btn) { return $null }
-  $f = [double]$g.f
-  $L = $g.x0 + [int]($tit.X / $f) - 40
-  $T = $g.y0 + [int]($tit.Y / $f) - 30
-  $R = $g.x0 + [int](($btn.X + $btn.Width) / $f) + 60
-  $W = $R - $L
-  if ($W -lt 200) { return $null }
-  return @{ X = $L; Y = $T; W = $W; H = [int]($W * 0.6) }
+    if (-not $tit -or -not $btn) { return $null }
+    $f = [double]$g.f
+    $L = [int]$g.x0 + [int]([double]$tit.X / $f) - 40
+    $T = [int]$g.y0 + [int]([double]$tit.Y / $f) - 30
+    $R = [int]$g.x0 + [int](([double]$btn.X + [double]$btn.Width) / $f) + 60
+    $W = $R - $L
+    if ($W -lt 200) { return $null }
+    return @{ X = $L; Y = $T; W = $W; H = [int]($W * 0.6) }
+  } catch { return $null }
 }
 
 # Confere a tela e, se faltar algo, lê de novo: só a janela de lançamentos ampliada (3x e 2x) e a tela inteira em outro
@@ -249,7 +253,8 @@ function ConfereTela([scriptblock]$faltando) {
   if ($area) { $tent += @(@{ f = 3; a = $area }, @{ f = 2; a = $area }) }
   $tent += @(@{ f = $(if ($script:ultimaEscala -eq 2) { 3 } else { 2 }); a = $null })
   foreach ($tt in $tent) {
-    $leituras += (LerTela $script:dom.tela $tt.f $tt.a)
+    # a releitura é só uma ajuda: se ela falhar, fica valendo o que já foi lido
+    try { $leituras += [string](LerTela $script:dom.tela $tt.f $tt.a) } catch { continue }
     $falta = @(& $faltando $leituras)
     if (-not $falta.Count) { break }
   }
