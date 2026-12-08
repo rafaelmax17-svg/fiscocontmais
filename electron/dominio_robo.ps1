@@ -220,6 +220,13 @@ function Parece([string]$tela, [string]$s) {
   return ([RB]::Dist((Norm $tela), $a) -le [Math]::Max(1, [Math]::Floor($a.Length / 6)))
 }
 # guarda a última imagem lida e o texto, para conferir depois o que deu errado
+# Data na tela: o OCR às vezes lê a barra como "1" ou "7" no campo de data estreito do Domínio (ex.: "04/1112026" para 04/11/2026)
+function TemData([string]$tela, [string]$d8) {
+  if (Tem $tela $d8) { return $true }
+  $p = $d8.Substring(0, 2) + '[17]?' + $d8.Substring(2, 2) + '[17]?' + $d8.Substring(4, 4)
+  return [regex]::IsMatch((Norm $tela), $p)
+}
+
 function GuardaErro([string]$txt) {
   if (-not $cfg.pastaErro) { return '' }
   try {
@@ -335,7 +342,8 @@ try {
     Confere
     $t = LerTela $script:dom.tela
     $falta = @()
-    foreach ($s in @($x.data, $x.valor, $x.nr)) { if (-not (Tem $t $s)) { $falta += $s } }   # números: exatos
+    if (-not (TemData $t $x.data8)) { $falta += $x.data }
+    foreach ($s in @($x.valor, $x.nr)) { if (-not (Tem $t $s)) { $falta += $s } }   # números: exatos
     if (-not (Parece $t 'RECOLHIMENTOS ANTECIPADOS')) { $falta += 'RECOLHIMENTOS ANTECIPADOS' }
     # o OCR às vezes não lê o código no começo do campo (lê só "Crédito Fiscal • Antecipado"): a descrição completa também vale
     if (-not ((Tem $t 'RO020003') -or (Parece $t 'Crédito Fiscal - Antecipado'))) { $falta += 'RO020003 - Crédito Fiscal - Antecipado' }
