@@ -9,12 +9,34 @@ Regras (pedido do Rafael: sempre descartar o que está revogado e as redações 
   • cada TABELA vale só na versão atual: os blocos "Redação anterior / Redação original: TABELA ..." são ignorados;
   • tabela inteira "REVOGADA" (ex.: XX eletrônicos, XXI rações) fica fora;
   • item cuja célula começa com "REVOGADO PELO DEC. ..." vai para REVOGADOS (com a data de efeitos), não para a lista vigente;
-  • quando o mesmo CEST aparece duas vezes (redação atual + anterior na mesma linha da tabela), vale a primeira e o item
-    é marcado como DUPLICADO para conferência da MVA.
+  • quando o mesmo CEST aparece mais de uma vez na tabela (redação atual + original/anterior), vale SÓ a primeira (a atual):
+    se ela está revogada, o CEST é revogado; se vigente, as seguintes marcam DUPLICADO para conferência da MVA.
 """
 import re
 import sys
 import json
+
+
+def _data(t):
+    p = re.split(r'[./]', t.replace('º', '').strip('. '))
+    if len(p) != 3 or not all(x.isdigit() for x in p):
+        return None
+    d, m, y = (int(x) for x in p)
+    return (y + 2000 if y < 100 else y, m, d)
+
+
+def _reincluido(cel):
+    """O texto "REVOGADO PELO ..." pode ser de uma redação anterior que caiu na célula (ex.: 17.016.01: revogado em 01.04.19 e
+    incluído de novo pelo Dec. 29048/24, efeitos a partir de 12.01.24). Vigente só se uma NR/AC escrita DEPOIS do "REVOGADO"
+    tem efeitos posteriores a todas as revogações da célula."""
+    cel = re.sub(r'\s+', ' ', cel)
+    rv = [(m.start(), _data(m.group(1))) for m in re.finditer(r'REVOGAD\w*\s+PEL\w*\s+\S+.{0,40}?EFEITOS\s+A\s+PARTIR\s+D[EO]\s+([0-9º./]+)', cel)]
+    nr = [(m.start(), _data(m.group(1))) for m in re.finditer(r'(?:NR\s+DADA|AC)\s+PEL\w*\s+.{0,40}?EFEITOS\s+A\s+PARTIR\s+D[EO]\s+([0-9º./]+)', cel)]
+    rv = [x for x in rv if x[1]]
+    if not rv:
+        return False
+    depois = [d for p, d in nr if d and p > rv[0][0]]
+    return bool(depois and max(depois) > max(d for _, d in rv))
 
 
 def gerar(texto, versao):
@@ -32,7 +54,7 @@ def gerar(texto, versao):
     CEST = re.compile(r'(?<![\d.])(\d{2}\.\d{3}\.\d{2})(?![\d.])')
     NCM = re.compile(r'(?<![\d.,%/º])(\d{4}(?:\.\d{1,2}){0,2}|\d{2}\.\d{2})(?![\d,%/º]|\.\d)')
     SKIP = re.compile(r'\b(Dec|DEC|Conv|CONV|Prot|PROT)\.|\bDecreto\b|\bLei\b|\bLEI\b|\b[Ee]feitos\b|\bEFEITOS\b|D\.O\.E')
-    vig, rev, dup = {}, [], set()
+    vig, rev, dup, vistos = {}, [], set(), set()
     tabelas = {}
     for k, (a, tab, velha, nome) in enumerate(H):
         b = H[k + 1][0] if k + 1 < len(H) else len(T)
@@ -85,18 +107,24 @@ def gerar(texto, versao):
             if q and anc[q - 1][0] == j:
                 ini_cel = j
             cel = ' '.join(L[ini_cel:j + 1]).upper()
-            revogado = tab_revogada or 'REVOGAD' in cel
+            ext = ' '.join(L[ini_cel:hi + 1]).upper()          # a NR pode vir logo abaixo da linha do CEST
+            revogado = tab_revogada or ('REVOGAD' in cel and not _reincluido(ext))
             mva = re.findall(r'(\d{1,3}(?:,\d{1,2})?)\s*%', L[j])
             item = {'cest': c, 'tab': tab, 'ncm': sorted(set(ncms)), 'mva': mva[0] if mva else ''}
+            # a 1ª vez que o CEST aparece na tabela é a redação ATUAL; as seguintes são "Redação original/anterior" do
+            # mesmo item. Se a atual diz "REVOGADO", o CEST está revogado — a redação antiga logo abaixo não o ressuscita
+            # (antes ficavam vigentes por engano: 03.006.00, 03.010.00, 03.011.00, 03.015.00, 03.016.00, 03.022.00…).
+            if c in vistos:
+                if c in vig:
+                    dup.add(c)
+                continue
+            vistos.add(c)
             if revogado:
                 mm = re.findall(r'EFEITOS\s+A\s+PARTIR\s+D[EO]\s+([0-9º./]+)', cel)
                 item['revogado_em'] = mm[-1].rstrip('.') if mm else ''
                 rev.append(item)
-            elif c in vig:
-                dup.add(c)
             else:
                 vig[c] = item
-    rev = [r for r in rev if r['cest'] not in vig]
     return {'versao': versao, 'tabelas': tabelas, 'vigentes': vig, 'revogados': rev, 'duplicados': sorted(dup)}
 
 

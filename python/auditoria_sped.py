@@ -155,6 +155,17 @@ def legenda(ncm, data8, dt_ini, cest=''):
     if ncm.startswith(AT.COMB_MONO):
         return 'Monofásico', 'CST 61 - ICMS MONOFASICO', 'LC 192/2022; Convênios ICMS 199/2022 e 15/2023', info
     m, so_cest = _st_item(ncm, cest)
+    cest_n = re.sub(r'\D', '', cest or '')
+    if not m and cest_n:
+        # o CEST do próprio item identifica o produto: se é um CEST que saiu da S.T, a regra é essa — sem condicional de
+        # outro segmento (ex.: isotônico CEST 03.015.00 não é "sorvete", refrigerante CEST 03.011.00 não é "bebida S.T").
+        rv_c = next((r for r in rev if re.sub(r'\D', '', r.get('cest', '')) == cest_n), None)
+        if rv_c:
+            info['st_rev'] = rv_c
+            cond.append(f"SAIU DA S.T{(' EM ' + rv_c['revogado_em']) if rv_c.get('revogado_em') else ''} (CEST {rv_c['cest']})")
+            return 'Tributado', ' · '.join(cond), f'Lei 688/96, {a[2]}', info
+        if so_cest and re.sub(r'\D', '', so_cest.get('cest', '')) != cest_n:
+            so_cest = None                 # o CEST informado não é o do segmento: a exceção não se aplica a este item
     if so_cest:
         info['st_cest'] = so_cest
         seg = (getattr(AT._tabela_st()[2], 'TABELAS', {}).get(so_cest['tab'], {}) or {}).get('nome', '')
