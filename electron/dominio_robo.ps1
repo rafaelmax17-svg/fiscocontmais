@@ -168,8 +168,9 @@ function Await($op, [Type]$t) {
 
 $script:tmp = Join-Path ([IO.Path]::GetTempPath()) ('fc_dom_' + [Guid]::NewGuid().ToString('N') + '.png')
 $script:ultimaTela = ''
+$script:ultimaEscala = 1
 
-function LerTela([IntPtr]$h) {
+function LerTela([IntPtr]$h, [int]$fx = 0) {
   $r = New-Object RB+RECT
   [void][RB]::GetWindowRect($h, [ref]$r)
   $w = $r.R - $r.L; $a = $r.B - $r.T
@@ -181,6 +182,10 @@ function LerTela([IntPtr]$h) {
   # telas pequenas: amplia 2x (o texto do Domínio é miúdo e o OCR lê melhor)
   $f = 1
   if ($w -lt 2200) { $f = 3 } elseif ($w -lt 3300) { $f = 2 }
+  if ($fx -gt 0) { $f = $fx }
+  # o OCR do Windows não lê imagens com mais de 10000 px de lado
+  $f = [Math]::Max(1, [Math]::Min($f, [Math]::Min([Math]::Floor(9900 / $w), [Math]::Floor(9900 / $a))))
+  $script:ultimaEscala = $f
   if ($f -gt 1) {
     $b2 = New-Object System.Drawing.Bitmap(($w * $f), ($a * $f))
     $g2 = [System.Drawing.Graphics]::FromImage($b2)
@@ -224,7 +229,22 @@ function Parece([string]$tela, [string]$s) {
 function TemData([string]$tela, [string]$d8) {
   if (Tem $tela $d8) { return $true }
   $p = $d8.Substring(0, 2) + '[17]?' + $d8.Substring(2, 2) + '[17]?' + $d8.Substring(4, 4)
-  return [regex]::IsMatch((Norm $tela), $p)
+  if ([regex]::IsMatch((Norm $tela), $p)) { return $true }
+  # o "0/" do dia às vezes vira uma letra só (ex.: "1 W1112026" para 10/11/2026): numa linha curta, mês e ano exatos
+  # e o dia com no máximo 1 erro de leitura. A data de hoje (relógio do Windows na tela) não conta.
+  $hoje = Norm (Get-Date -Format 'ddMMyyyy')
+  $dia = $d8.Substring(0, 2)
+  $fim = $d8.Substring(2, 2) + '[17]?' + $d8.Substring(4, 4) + '$'
+  foreach ($ln in ($tela -split "`n")) {
+    $n = Norm $ln
+    if ($n.Length -lt 8 -or $n.Length -gt 12 -or $n -eq $hoje) { continue }
+    $m = [regex]::Match($n, '^(.{1,4}?)' + $fim)
+    if (-not $m.Success) { continue }
+    $pre = $m.Groups[1].Value
+    if ($pre[0] -ne $dia[0] -and $pre.Length -gt 1 -and $pre[1] -ne $dia[1]) { continue }
+    if ([RB]::Dist($pre, $dia) -le 1) { return $true }
+  }
+  return $false
 }
 
 function GuardaErro([string]$txt) {
@@ -341,6 +361,18 @@ try {
     Tab 1 600
     Confere
     $t = LerTela $script:dom.tela
+    # se a data não aparecer, lê de novo em outro tamanho (a leitura do campo de data estreito muda com a ampliação)
+    if (-not (TemData $t $x.data8)) {
+      $usadas = @($script:ultimaEscala)
+      foreach ($fx in @(2, 3, 4, 1)) {
+        if ($usadas -contains $fx) { continue }
+        $t2 = LerTela $script:dom.tela $fx
+        if ($usadas -contains $script:ultimaEscala) { continue }
+        $usadas += $script:ultimaEscala
+        if (TemData $t2 $x.data8) { $t = $t2; break }
+        if ($usadas.Count -ge 3) { break }
+      }
+    }
     $falta = @()
     if (-not (TemData $t $x.data8)) { $falta += $x.data }
     foreach ($s in @($x.valor, $x.nr)) { if (-not (Tem $t $s)) { $falta += $s } }   # números: exatos
@@ -373,6 +405,11 @@ try {
 
     Confere; [RB]::ComAlt(0x47, 2000)   # Alt+G = Gravar
     $t = LerTela $script:dom.tela
+    # aviso "Código Duplicado — O seu cadastro será gravado com o código : N" (outro registro pegou o código): só tem OK
+    if ((Parece $t 'Código Duplicado') -or (Parece $t 'será gravado com o código')) {
+      Confere; [RB]::Tecla(0x0D, 2000)   # Enter = OK
+      $t = LerTela $script:dom.tela
+    }
     if ((Tem $t $x.nr) -or -not (Tem $t 'Cancelar')) {
       Start-Sleep -Milliseconds 1500
       $t = LerTela $script:dom.tela
