@@ -169,15 +169,19 @@ function Await($op, [Type]$t) {
 $script:tmp = Join-Path ([IO.Path]::GetTempPath()) ('fc_dom_' + [Guid]::NewGuid().ToString('N') + '.png')
 $script:ultimaTela = ''
 $script:ultimaEscala = 1
+$script:ultimaOcr = $null
+$script:ultimaGeo = $null
 
-function LerTela([IntPtr]$h, [int]$fx = 0) {
+# $recorte (opcional): só um pedaço da tela, em pixels da tela (@{ X; Y; W; H })
+function LerTela([IntPtr]$h, [int]$fx = 0, $recorte = $null) {
   $r = New-Object RB+RECT
   [void][RB]::GetWindowRect($h, [ref]$r)
-  $w = $r.R - $r.L; $a = $r.B - $r.T
+  $x0 = $r.L; $y0 = $r.T; $w = $r.R - $r.L; $a = $r.B - $r.T
+  if ($recorte) { $x0 = [int]$recorte.X; $y0 = [int]$recorte.Y; $w = [int]$recorte.W; $a = [int]$recorte.H }
   if ($w -lt 50 -or $a -lt 50) { return '' }
   $bmp = New-Object System.Drawing.Bitmap($w, $a)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
+  $g.CopyFromScreen($x0, $y0, 0, 0, $bmp.Size)
   $g.Dispose()
   # telas pequenas: amplia 2x (o texto do Domínio é miúdo e o OCR lê melhor)
   $f = 1
@@ -204,8 +208,55 @@ function LerTela([IntPtr]$h, [int]$fx = 0) {
   } finally { $st.Dispose() }
   $txt = (($res.Lines | ForEach-Object { $_.Text }) -join "`n")
   $script:ultimaTela = $txt
+  $script:ultimaOcr = $res
+  $script:ultimaGeo = @{ x0 = $x0; y0 = $y0; f = $f }
   return $txt
 }
+
+# Onde está a janela "Outros Lançamentos" na última leitura da tela inteira: do título até os botões Cancelar/Gravar.
+# Lendo só esse pedaço ampliado, o OCR lê melhor os campos estreitos (data e valor encostados na borda).
+function AreaDaJanelaLanc() {
+  $res = $script:ultimaOcr; $g = $script:ultimaGeo
+  if (-not $res -or -not $g) { return $null }
+  $tit = $null; $btn = $null
+  foreach ($ln in $res.Lines) {
+    if (-not $ln.Words -or $ln.Words.Count -lt 1) { continue }
+    $n = Norm $ln.Text
+    if (-not $tit -and $n.Contains((Norm 'Outros Lanc'))) { $tit = $ln.Words[0].BoundingRect }
+    if ($n -eq (Norm 'Cancelar') -or $n -eq (Norm 'Gravar')) {
+      $wd = $ln.Words[$ln.Words.Count - 1].BoundingRect
+      if (-not $btn -or ($wd.X + $wd.Width) -gt ($btn.X + $btn.Width)) { $btn = $wd }
+    }
+  }
+  if (-not $tit -or -not $btn) { return $null }
+  $f = [double]$g.f
+  $L = $g.x0 + [int]($tit.X / $f) - 40
+  $T = $g.y0 + [int]($tit.Y / $f) - 30
+  $R = $g.x0 + [int](($btn.X + $btn.Width) / $f) + 60
+  $W = $R - $L
+  if ($W -lt 200) { return $null }
+  return @{ X = $L; Y = $T; W = $W; H = [int]($W * 0.6) }
+}
+
+# Confere a tela e, se faltar algo, lê de novo: só a janela de lançamentos ampliada (3x e 2x) e a tela inteira em outro
+# tamanho. Cada item vale se aparecer em qualquer uma das leituras (a tela é a mesma; só a leitura muda).
+function ConfereTela([scriptblock]$faltando) {
+  $leituras = @(LerTela $script:dom.tela)
+  $falta = @(& $faltando $leituras)
+  if (-not $falta.Count) { return @() }
+  $area = AreaDaJanelaLanc
+  $tent = @()
+  if ($area) { $tent += @(@{ f = 3; a = $area }, @{ f = 2; a = $area }) }
+  $tent += @(@{ f = $(if ($script:ultimaEscala -eq 2) { 3 } else { 2 }); a = $null })
+  foreach ($tt in $tent) {
+    $leituras += (LerTela $script:dom.tela $tt.f $tt.a)
+    $falta = @(& $faltando $leituras)
+    if (-not $falta.Count) { break }
+  }
+  if ($falta.Count) { $script:ultimaTela = ($leituras -join "`n----- (nova leitura) -----`n") }
+  return $falta
+}
+function NaLeitura($leituras, [scriptblock]$teste) { foreach ($l in $leituras) { if (& $teste $l) { return $true } }; return $false }
 
 # compara sem acento, sem espaço e sem as trocas comuns do OCR (O/0, I/L/1, S/5, B/8, ponto/vírgula)
 function Norm([string]$s) {
@@ -360,25 +411,16 @@ try {
     # 1 Tab: o foco sai do Ajuste no SPED (vai para o botão Gravar, sem apertar) — com o campo selecionado (azul) o OCR não lê
     Tab 1 600
     Confere
-    $t = LerTela $script:dom.tela
-    # se a data não aparecer, lê de novo em outro tamanho (a leitura do campo de data estreito muda com a ampliação)
-    if (-not (TemData $t $x.data8)) {
-      $usadas = @($script:ultimaEscala)
-      foreach ($fx in @(2, 3, 4, 1)) {
-        if ($usadas -contains $fx) { continue }
-        $t2 = LerTela $script:dom.tela $fx
-        if ($usadas -contains $script:ultimaEscala) { continue }
-        $usadas += $script:ultimaEscala
-        if (TemData $t2 $x.data8) { $t = $t2; break }
-        if ($usadas.Count -ge 3) { break }
-      }
-    }
-    $falta = @()
-    if (-not (TemData $t $x.data8)) { $falta += $x.data }
-    foreach ($s in @($x.valor, $x.nr)) { if (-not (Tem $t $s)) { $falta += $s } }   # números: exatos
-    if (-not (Parece $t 'RECOLHIMENTOS ANTECIPADOS')) { $falta += 'RECOLHIMENTOS ANTECIPADOS' }
-    # o OCR às vezes não lê o código no começo do campo (lê só "Crédito Fiscal • Antecipado"): a descrição completa também vale
-    if (-not ((Tem $t 'RO020003') -or (Parece $t 'Crédito Fiscal - Antecipado'))) { $falta += 'RO020003 - Crédito Fiscal - Antecipado' }
+    $falta = @(ConfereTela {
+      param($ls)
+      $f = @()
+      if (-not (NaLeitura $ls { param($t) TemData $t $x.data8 })) { $f += $x.data }
+      foreach ($s in @($x.valor, $x.nr)) { if (-not (NaLeitura $ls { param($t) Tem $t $s })) { $f += $s } }   # números: exatos
+      if (-not (NaLeitura $ls { param($t) Parece $t 'RECOLHIMENTOS ANTECIPADOS' })) { $f += 'RECOLHIMENTOS ANTECIPADOS' }
+      # o OCR às vezes não lê o código no começo do campo (lê só "Crédito Fiscal • Antecipado"): a descrição completa também vale
+      if (-not (NaLeitura $ls { param($t) (Tem $t 'RO020003') -or (Parece $t 'Crédito Fiscal - Antecipado') })) { $f += 'RO020003 - Crédito Fiscal - Antecipado' }
+      return $f
+    })
     if ($falta.Count) { throw ('Na aba Geral, não encontrei na tela: ' + ($falta -join ' · ')) }
 
     # aba Complementar (mais 2 Tabs: Cancelar → aba Geral; a seta troca de aba e o foco cai no Número Guia - DAR)
@@ -391,9 +433,12 @@ try {
     # 1 Tab (vai para a Data de vencimento, sem digitar): o cursor piscando em cima do último dígito faz o OCR ler "165"
     Tab 1 600
     Confere
-    $t = LerTela $script:dom.tela
-    $falta = @()
-    foreach ($s in @($x.nr, '1658')) { if (-not (Tem $t $s)) { $falta += $s } }
+    $falta = @(ConfereTela {
+      param($ls)
+      $f = @()
+      foreach ($s in @($x.nr, '1658')) { if (-not (NaLeitura $ls { param($t) Tem $t $s })) { $f += $s } }
+      return $f
+    })
     if ($falta.Count) { throw ('Na aba Complementar, não encontrei na tela: ' + ($falta -join ' · ')) }
 
     if ($cfg.teste) {
