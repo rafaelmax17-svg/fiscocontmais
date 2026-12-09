@@ -563,6 +563,7 @@ ipcMain.handle('fech:abrir', (_evt, comp) => _fech(async () => {
 }));
 ipcMain.handle('fech:parar', () => { fechamento.parar(); return { ok: true }; });
 ipcMain.handle('fech:salvar', (_evt, { comp, id, campo, valor }) => _fech(() => fechamento.salvar(comp, id, campo, valor)));
+ipcMain.handle('fech:salvarLote', (_evt, { comp, ids, campo, valor }) => _fech(() => fechamento.salvarLote(comp, ids, campo, valor)));
 ipcMain.handle('fech:cadastrar', (_evt, { comp, dados }) => _fech(() => fechamento.cadastrar(comp, dados || {})));
 ipcMain.handle('fech:alterar', (_evt, { comp, id, mud }) => _fech(() => fechamento.alterar(comp, id, mud || {})));
 ipcMain.handle('fech:inativar', (_evt, { comp, id }) => _fech(() => fechamento.inativar(comp, id)));

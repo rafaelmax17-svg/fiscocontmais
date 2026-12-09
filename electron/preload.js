@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
     abrir: (comp) => ipcRenderer.invoke('fech:abrir', comp),
     parar: () => ipcRenderer.invoke('fech:parar'),
     salvar: (comp, id, campo, valor) => ipcRenderer.invoke('fech:salvar', { comp, id, campo, valor }),
+    salvarLote: (comp, ids, campo, valor) => ipcRenderer.invoke('fech:salvarLote', { comp, ids, campo, valor }),
     cadastrar: (comp, dados) => ipcRenderer.invoke('fech:cadastrar', { comp, dados }),
     alterar: (comp, id, mud) => ipcRenderer.invoke('fech:alterar', { comp, id, mud }),
     inativar: (comp, id) => ipcRenderer.invoke('fech:inativar', { comp, id }),

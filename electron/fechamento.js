@@ -225,6 +225,40 @@ async function salvar(comp, id, campo, valor) {
   return { ok: true };
 }
 
+// "Marcar todas" da coluna Escrituração concluída: o mesmo valor em várias empresas de uma vez (as que estavam na tela).
+// Grava em blocos (limite do Firestore de campos com data do servidor por gravação); a finalização é refeita em cada uma.
+async function salvarLote(comp, ids, campo, valor) {
+  if (!RE_COMP.test(comp || '')) throw new Error('Competência inválida.');
+  if (campo !== 'esc') throw new Error('Só a coluna Escrituração concluída pode ser marcada em lote.');
+  valor = String(valor ?? '');
+  if (!VALORES.includes(valor)) throw new Error('Valor inválido.');
+  const lista = [...new Set((Array.isArray(ids) ? ids : []).map(String))].slice(0, 1000);
+  if (!lista.length) throw new Error('Nenhuma empresa para marcar.');
+  const { db, f } = _fs();
+  const ref = f.doc(db, COL, comp);
+  let n = 0;
+  for (let i = 0; i < lista.length; i += 150) {
+    const bloco = lista.slice(i, i + 150);
+    await f.runTransaction(db, async (tx) => {
+      const s = await tx.get(ref);
+      const mes = s.exists() ? (s.data().empresas || {}) : {};
+      const upd = {};
+      for (const id of bloco) {
+        const r = mes[id];
+        if (!r || r[campo] === valor) continue;
+        const novo = { ...r, [campo]: valor };
+        upd[`empresas.${id}.${campo}`] = valor;
+        upd[`empresas.${id}.fin`] = _concluida(novo) ? (r.fin || _hojeBr()) : '';
+        upd[`empresas.${id}.alteradoPor`] = `${_quem()} (marcar todas)`;
+        upd[`empresas.${id}.alteradoEm`] = f.serverTimestamp();
+        n++;
+      }
+      if (Object.keys(upd).length) tx.update(ref, upd);
+    });
+  }
+  return { ok: true, n };
+}
+
 function _exigeAdmin() { if (!_ehAdmin()) throw new Error('Só o Admin pode cadastrar, alterar ou inativar empresas.'); }
 
 // Admin: "não vai retificar" — tira a marca de retificação (o robô deixa de procurar a declaração nova)
@@ -415,4 +449,4 @@ async function analistaRemover(nome) {
   return { ok: true };
 }
 
-module.exports = { previaCnpjs, aplicarCnpjs, analistaNova, analistaRemover, abrir, ouvir, parar, salvar, cadastrar, alterar, inativar, reativar, cancelarRetif, matrizDe, filiaisDe };
+module.exports = { previaCnpjs, aplicarCnpjs, analistaNova, analistaRemover, abrir, ouvir, parar, salvar, salvarLote, cadastrar, alterar, inativar, reativar, cancelarRetif, matrizDe, filiaisDe };

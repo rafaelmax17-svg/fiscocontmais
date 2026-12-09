@@ -2428,3 +2428,8 @@ body.menu-grupos .mg-lista{display:flex;flex-direction:column;gap:2px}
 [data-theme="dark"] .fh-k{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.16)}[data-theme="dark"] .fh-k.on{background:rgba(255,255,255,.26)}
 [data-theme="dark"] .fh-chk{color:#fff;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22)}
 [data-theme="dark"] .fh-rf{stroke:rgba(255,255,255,.12)}[data-theme="dark"] .fh-seg{background:rgba(0,0,0,.2)}[data-theme="dark"] .fh-seg button.on{background:rgba(255,255,255,.22)}
+
+/* Fechamento do Simples · "Marcar todas" no cabeçalho da Escrituração concluída */
+.fs-todas{display:block;margin:5px auto 0;font:600 10.5px/1.2 inherit;text-transform:none;letter-spacing:0;color:var(--accent);background:var(--panel);border:1px dashed var(--accent);border-radius:7px;padding:3px 6px;cursor:pointer;max-width:120px}
+.fs-todas:hover{background:var(--accent);color:#fff;border-style:solid}
+.fs-todas:disabled{opacity:.5;cursor:wait}

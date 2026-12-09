@@ -101,7 +101,7 @@
       </div>
       <div class="fs-recbox" id="fsRecBox" hidden></div>
       <div class="fs-card fs-tab-wrap"><table class="fs-tab"><thead><tr>
-        <th>#</th><th class="l">Empresa</th><th class="l">Analista responsável</th><th>Escrituração concluída</th><th>PGDAS transmitido</th><th class="l fs-rf-col" hidden>Receita Federal</th>
+        <th>#</th><th class="l">Empresa</th><th class="l">Analista responsável</th><th>Escrituração concluída<select class="fs-todas" id="fsTodasEsc" title="Marca o mesmo valor em todas as empresas que estão na tela (respeita o filtro e a busca)"><option value="x">Marcar todas…</option><option value="Sim">Todas: Sim</option><option value="Não">Todas: Não</option><option value="N/A">Todas: N/A</option><option value="">Todas: — (limpar)</option></select></th><th>PGDAS transmitido</th><th class="l fs-rf-col" hidden>Receita Federal</th>
         <th>Data finalização</th><th class="l">Observações</th><th class="fs-adm-col" hidden></th></tr></thead>
         <tbody id="fsBody"></tbody></table>
         <div class="fs-foot" id="fsFoot"></div></div>
@@ -115,6 +115,7 @@
     $('#fsAnalistas').addEventListener('click', modalAnalistas);
     $('#fsImpCnpj').addEventListener('click', importarCnpjs);
     $('#fsBody').addEventListener('change', onCelula);
+    $('#fsTodasEsc').addEventListener('change', marcarTodasEsc);
     $('#fsBody').addEventListener('click', onAcao);
     $('#fsModal').addEventListener('click', (ev) => { if (ev.target.id === 'fsModal') fechaModal(); });
   }
@@ -349,6 +350,22 @@
     if (el.tagName === 'SELECT') el.className = 'fs-sel ' + (valor === 'Sim' ? 'v-sim' : valor === 'Não' ? 'v-nao' : valor === 'N/A' ? 'v-na' : 'v-vz');
     const r = await window.fiscocont.fechamento.salvar(FS.comp, id, campo, valor);
     if (r && r.error) toast(r.error, true);
+  }
+
+  // "Marcar todas" da Escrituração concluída: vale para as empresas que estão na tela (filtro, analista e busca)
+  async function marcarTodasEsc(ev) {
+    const sel = ev.target; const valor = sel.value; sel.value = 'x';
+    if (valor === 'x') return;
+    const lst = filtradas().filter((r) => !r.inativa && (r.esc || '') !== valor);
+    const rot = valor || '— (em branco)';
+    if (!lst.length) { toast(`Todas as empresas da tela já estão com “${rot}”.`); return; }
+    const filtro = FS.analista || FS.busca.trim() || FS.chip !== 'todas';
+    if (!confirm(`Marcar “${rot}” na Escrituração concluída de ${lst.length} empresa${lst.length > 1 ? 's' : ''}${filtro ? ' (só as do filtro atual)' : ''} em ${compRot(FS.comp)}?`)) return;
+    sel.disabled = true;
+    const x = await window.fiscocont.fechamento.salvarLote(FS.comp, lst.map((r) => r.id), 'esc', valor);
+    sel.disabled = false;
+    if (x && x.error) toast(x.error, true);
+    else toast(`Escrituração concluída = “${rot}” em ${x.n} empresa${x.n === 1 ? '' : 's'}.`);
   }
 
   async function onAcao(ev) {
