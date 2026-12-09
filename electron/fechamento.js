@@ -22,6 +22,8 @@ function _fs() {
   return { db, f: auth.fsMod() };
 }
 function _ehAdmin() { const s = auth.sessao(); return !!(s && s.perfil === 'admin'); }
+// vê o robô do Integra Contador e o botão "Iniciar robô": Admin ou quem o Admin liberar (Usuários › Módulos)
+function _veRobo() { const s = auth.sessao(); return _ehAdmin() || !!(s && Array.isArray(s.modulos) && s.modulos.includes('fiscal-fech-robo')); }
 function _quem() { const s = auth.sessao(); return s ? (s.nome || s.email) : ''; }
 function _hojeBr() {
   const d = new Date();
@@ -159,10 +161,10 @@ function ouvir(comp, cb) {
         inativa: c.ativa === false, saida: c.saida || '',
       };
     }).sort((a, b) => a.ordem - b.ordem || a.nome.localeCompare(b.nome));
-    cb({ comp, linhas, analistas, admin: _ehAdmin(), integra: _ehAdmin() ? _integraPublico(ig) : { ativo: false } });   // Integra Contador: só o Admin
+    cb({ comp, linhas, analistas, admin: _ehAdmin(), integra: _veRobo() ? _integraPublico(ig) : { ativo: false } });   // Integra Contador: Admin ou quem ele liberar
   };
   _unsubs.push(f.onSnapshot(f.doc(db, COL, comp), (s) => { mes = s.exists() ? (s.data().empresas || {}) : {}; manda(); }, () => {}));
-  if (_ehAdmin()) _unsubs.push(f.onSnapshot(f.doc(db, COL, 'integra'), (s) => { ig = s.exists() ? s.data() : {}; manda(); }, () => {}));
+  if (_veRobo()) _unsubs.push(f.onSnapshot(f.doc(db, COL, 'integra'), (s) => { ig = s.exists() ? s.data() : {}; manda(); }, () => {}));
   _unsubs.push(f.onSnapshot(f.doc(db, COL, 'cadastro'), (s) => { const d = s.exists() ? s.data() : {}; cad = d.empresas || {}; lista = Array.isArray(d.analistas) ? d.analistas : []; manda(); }, () => {}));
 }
 

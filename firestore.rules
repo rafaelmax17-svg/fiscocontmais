@@ -98,7 +98,10 @@ service cloud.firestore {
         || (doc != 'cadastro' && ativo() && doc.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'))
         // Robô do Integra Contador: só o Admin (configura, inicia e grava o andamento). A chave do Serpro nunca vem
         // para cá (fica em segredos_admin, que só o Admin lê).
-        || (doc == 'integra' && admin());
+        || (doc == 'integra' && admin())
+        // Quem o Admin liberar (Usuários › Módulos › "Fechamento do Simples · iniciar o robô") só grava o pedido de conferência
+        || (doc == 'integra' && ativo() && cadastro().get('modulos', null) != null && 'fiscal-fech-robo' in cadastro().modulos
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pedido']));
     }
 
     // ------------------------------------------------------------ Manual do Fiscal (leitura protegida no sistema)

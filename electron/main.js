@@ -973,7 +973,7 @@ ipcMain.handle('integra:escolherPasta', async (_evt, titulo) => {
   const r = await dialog.showOpenDialog(mainWindow, { title: titulo || 'Escolher pasta', properties: ['openDirectory'] });
   return r.canceled || !r.filePaths.length ? { cancelado: true } : { ok: true, pasta: r.filePaths[0] };
 });
-ipcMain.handle('integra:pedir', (_evt, { comp, ids }) => _adm(() => integra.pedir(comp, ids)));
+ipcMain.handle('integra:pedir', (_evt, { comp, ids }) => _mod('fiscal-fech-robo')(() => integra.pedir(comp, ids)));
 ipcMain.handle('integra:mitEstado', () => _adm(async () => integra.mitEstado()));
 ipcMain.handle('integra:mitSalvarResp', (_evt, d) => _adm(() => integra.mitSalvarResp(d || {})));
 

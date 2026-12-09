@@ -40,6 +40,8 @@ let _unsub = null, _hb = null, _rodando = false, _ultimoPedido = 0, _souRobo = f
 function init(deps) { D = deps; }
 function _ehAdmin() { const s = auth.sessao(); return !!(s && s.perfil === 'admin'); }
 function _quem() { const s = auth.sessao(); return s ? (s.nome || s.email) : ''; }
+// Iniciar o robô do Fechamento do Simples: Admin ou quem o Admin liberar em Usuários › Módulos (fiscal-fech-robo)
+function _podeIniciar() { const s = auth.sessao(); return _ehAdmin() || !!(s && Array.isArray(s.modulos) && s.modulos.includes('fiscal-fech-robo')); }
 function _fs() { const db = auth.db(); if (!db) throw new Error('Entre com o seu usuário.'); return { db, f: auth.fsMod() }; }
 function _ref() { const { db, f } = _fs(); return f.doc(db, COL, DOC); }
 function _refSeg() { const { db, f } = _fs(); return f.doc(db, COL_SEG, DOC); }
@@ -189,7 +191,7 @@ async function definirPasta(id, pasta) {
 
 // ------------------------------------------------------------------ equipe: pedir conferência
 async function pedir(comp, ids) {
-  if (!_ehAdmin()) throw new Error('Só o Admin inicia o robô do Integra Contador.');
+  if (!_podeIniciar()) throw new Error('Iniciar o robô só com liberação do Admin (Usuários › Módulos).');
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(comp || '')) throw new Error('Competência inválida.');
   const { f } = _fs();
   const s = await f.getDoc(_ref());

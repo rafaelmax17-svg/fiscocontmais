@@ -4263,6 +4263,7 @@ function catalogoModulos() {
   })).concat([
     // permissões de ação dentro de um módulo (não são itens do menu)
     { view: 'fiscal-inut-enviar', grupo: 'fiscal', grupoNome: 'Fiscal', nome: 'Inutilizadas × Domínio · inutilizar números na SEFAZ', soLiberado: true },
+    { view: 'fiscal-fech-robo', grupo: 'fiscal', grupoNome: 'Fiscal', nome: 'Fechamento do Simples · botão “Iniciar robô” (Receita Federal)', soLiberado: true },
   ]);
 }
 function modulosPadrao(perfil) {
