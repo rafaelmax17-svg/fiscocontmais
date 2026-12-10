@@ -175,6 +175,19 @@ def baixar_entradas(sess, pfx, senha, cnpj, empresa, uf, base, estado, tipos, co
             if cst == '656':
                 st['proxima'] = _iso(_agora() + timedelta(hours=1))
                 r['aviso'] = 'A SEFAZ pediu para aguardar 1 hora (consumo indevido). O sistema tenta de novo depois desse horário.'
+                # NT 2014.002 v1.14: a rejeição 656 devolve o último NSU já consultado para este CNPJ (14 dígitos). Quando ele é
+                # maior que o nosso, outro sistema (ERP do cliente, outro programa) já consultou este CNPJ e o nosso NSU ficou
+                # fora de sequência: sem acertar, toda consulta volta 656 para sempre (achado real, 10/12/2026: filiais com
+                # NSU 0 presas na 656). Acerta a sequência; a consulta segue dali depois de 1 hora.
+                try:
+                    novo = int(d['ult'] or 0)
+                except ValueError:
+                    novo = 0
+                if novo > int(ult or 0):
+                    r['aviso'] = ('Outro sistema já tinha consultado este CNPJ na SEFAZ, e a sequência foi acertada '
+                                  f'(NSU {int(ult or 0)} → {novo}). A próxima consulta, depois de 1 hora, já vem normal. '
+                                  'As notas que esse outro sistema já pegou não vêm de novo por aqui.')
+                    ult = str(novo).zfill(15)          # gravado em st['ult'] no fim do tipo
                 break
             if cst not in ('137', '138'):
                 r['erro'] = f"SEFAZ: {cst} · {d['motivo']}".strip(' ·')
