@@ -30,7 +30,7 @@ const OP = { nfe: { escolhe: ['^(AMBAS|TODAS|EMITIDAS? E RECEBIDAS?|ENTRADAS? E 
   nfce: { escolhe: ['^EMITIDAS?$'], aceita: /EMITIDA/, rot: 'Emitida' } };
 
 let D = null;                 // { userData(), notificar(canal, dados), runFiscal(args, out), pastaBase() }
-let _win = null, _cnpjAtivo = '', _certFaltou = false, _rodando = false, _espera = null;
+let _win = null, _cnpjAtivo = '', _certFaltou = false, _usandoMatriz = false, _rodando = false, _espera = null;
 let _baixando = null;                         // download em andamento: { nome, rec, total }
 const _arqUrls = new Map();                   // endereços que responderam com arquivo (zip/xml) — para forçar o download se o site abrir o arquivo na tela
 const _filhas = new Set();
@@ -50,8 +50,13 @@ function init(deps) {
   D = deps;
   app.on('select-client-certificate', (event, webContents, url, lista, callback) => {
     if (!_win || _win.isDestroyed() || webContents.id !== _win.webContents.id) return;
-    const alvo = lista.find((c) => _cnpjDoCert(c) === _cnpjAtivo);
-    _log(`o site pediu certificado (${String(url).split('?')[0]}): ${lista.length} no Windows · ${alvo ? 'usando o e-CNPJ da empresa' : 'o e-CNPJ da empresa NÃO está instalado'}`);
+    // filial: sem o e-CNPJ da própria filial, usa o da matriz (mesma raiz). A lista de pedidos continua filtrada pelo CNPJ
+    // exato da filial, então um pedido feito no CNPJ da matriz nunca é baixado como se fosse da filial.
+    const exato = lista.find((c) => _cnpjDoCert(c) === _cnpjAtivo);
+    const raiz = exato ? null : lista.find((c) => _cnpjDoCert(c) && _cnpjDoCert(c).slice(0, 8) === String(_cnpjAtivo).slice(0, 8));
+    const alvo = exato || raiz;
+    _usandoMatriz = !!raiz;
+    _log(`o site pediu certificado (${String(url).split('?')[0]}): ${lista.length} no Windows · ${exato ? 'usando o e-CNPJ da empresa' : raiz ? `filial: usando o e-CNPJ da matriz (${_fmtCnpj(_cnpjDoCert(raiz))}, mesma raiz)` : 'o e-CNPJ da empresa NÃO está instalado'}`);
     event.preventDefault();
     if (!alvo) _certFaltou = true;
     // sem o certificado: null (o Electron recusa undefined com "Must pass valid certificate object" e derruba o sistema)
@@ -612,7 +617,8 @@ async function _novaSolicitacao(emp, tipo, comp) {
   f = { ...f, ...(await _js(JS_NOVA(DOCS[tipo], per.ini, per.fim, per.iniIso, per.fimIso, OP[tipo].escolhe)).catch(() => ({}))) };       // campos que aparecem depois de escolher Período
   _log(`nova solicitação ${NOME[tipo]} preenchida: ${JSON.stringify(f)}`);
   _mostra(true);                                            // a pessoa confere e confirma o pedido na página da SEFIN
-  await _js(JS_AVISO(`confira o pedido (Período ${per.ini} a ${per.fim} · ${NOME[tipo]} · ${OP[tipo].rot}, ativas e canceladas) e confirme no botão do site. Depois a SEFIN prepara o arquivo.`)).catch(() => {});
+  const avFilial = _usandoMatriz ? ` FILIAL com o certificado da matriz: o pedido precisa sair no CNPJ ${_fmtCnpj(_cnpjAtivo)}. Se o site não deixar escolher esse CNPJ, não confirme.` : '';
+  await _js(JS_AVISO(`confira o pedido (Período ${per.ini} a ${per.fim} · ${NOME[tipo]} · ${OP[tipo].rot}, ativas e canceladas) e confirme no botão do site. Depois a SEFIN prepara o arquivo.${avFilial}`)).catch(() => {});
   _prog(`${emp.nome} · ${NOME[tipo]}: confira e confirme a Nova Solicitação na janela da SEFIN…`, { espera: true });
   const antes = Date.now(), ate = antes + 5 * 60 * 1000;
   while (Date.now() < ate) {
@@ -633,7 +639,7 @@ async function _novaSolicitacao(emp, tipo, comp) {
 }
 
 async function _empresa(emp, comp, tipos, pasta, estado) {
-  _cnpjAtivo = emp.cnpj; _certFaltou = false;
+  _cnpjAtivo = emp.cnpj; _certFaltou = false; _usandoMatriz = false;
   const res = {};
   estado[emp.cnpj] = estado[emp.cnpj] || {};
   const est = estado[emp.cnpj][comp] = estado[emp.cnpj][comp] || {};
