@@ -3698,6 +3698,16 @@ ipcMain.handle('fiscal:inutPortal', async (_evt, { cnpj, ano, fonte }) => {
     const acaba = (r) => { if (fim) return; fim = true; clearInterval(timer); try { if (!w.isDestroyed()) w.close(); } catch (_) {} _inutJanela = null; resolve(r && r.ok ? { ...r, fonte } : r); };
     w.on('closed', () => acaba(todas.length ? { ok: true, linhas: todas, ano, cnpj } : { canceled: true }));
     w.webContents.on('did-finish-load', () => { cargas++; js(_INUT_JS_PREENCHE(cnpj, ano, F.aviso, F.formatado)).catch(() => {}); });
+    // Site com certificado de segurança (HTTPS) inválido: o Electron recusa a página e a janela ficava em branco.
+    // Fecha e explica. Não aceitamos o certificado inválido: o problema é do site, e a conexão não é confiável.
+    w.webContents.on('did-fail-load', (_e, codigo, descr, url, principal) => {
+      if (!principal || codigo > -200 || codigo <= -300) return;           // -200..-299 = erros de certificado
+      const host = (() => { try { return new URL(url).host; } catch (_) { return 'o site'; } })();
+      const vencido = codigo === -201;                                    // ERR_CERT_DATE_INVALID
+      acaba({ error: `${host} está com o certificado de segurança ${vencido ? 'vencido' : 'inválido'} (${descr}). `
+        + 'O problema é do site da SEFIN, não do FiscoCont+: o navegador também mostra "Sua conexão não é particular". '
+        + 'Tente de novo mais tarde, depois que a SEFIN renovar o certificado.' });
+    });
     w.loadURL(F.url).catch(() => {});
     const t0 = Date.now();
     timer = setInterval(async () => {
