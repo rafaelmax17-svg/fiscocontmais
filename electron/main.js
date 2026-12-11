@@ -3680,6 +3680,7 @@ const INUT_FONTES = {
     aviso: 'FiscoCont+: confira o CNPJ e o ano, marque "Sou humano" e clique em Continuar. A lista de inutilizações é lida sozinha e esta janela fecha.',
     le: () => _INUT_JS_LE },
   'nfce-ro': { url: 'https://www.nfce.sefin.ro.gov.br/consultarInutilizado.jsp', titulo: 'Consultar Inutilização (Portal da NFC-e · SEFIN-RO)', particao: 'persist:portal-nfce-ro', formatado: true,
+    aceitaCertVencido: 'www.nfce.sefin.ro.gov.br',
     aviso: 'FiscoCont+: confira o CNPJ e o ano, digite o código da imagem (Captcha) e clique em Consultar. As inutilizações de NFC-e são lidas sozinhas e esta janela fecha.',
     le: (ano) => _INUT_JS_LE_GEN(ano) },
 };
@@ -3698,15 +3699,34 @@ ipcMain.handle('fiscal:inutPortal', async (_evt, { cnpj, ano, fonte }) => {
     const acaba = (r) => { if (fim) return; fim = true; clearInterval(timer); try { if (!w.isDestroyed()) w.close(); } catch (_) {} _inutJanela = null; resolve(r && r.ok ? { ...r, fonte } : r); };
     w.on('closed', () => acaba(todas.length ? { ok: true, linhas: todas, ano, cnpj } : { canceled: true }));
     w.webContents.on('did-finish-load', () => { cargas++; js(_INUT_JS_PREENCHE(cnpj, ano, F.aviso, F.formatado)).catch(() => {}); });
-    // Site com certificado de segurança (HTTPS) inválido: o Electron recusa a página e a janela ficava em branco.
-    // Fecha e explica. Não aceitamos o certificado inválido: o problema é do site, e a conexão não é confiável.
+    // Portal da NFC-e da SEFIN-RO com o certificado HTTPS VENCIDO (dez/2026): aceita só nesse caso bem estreito —
+    // o host exato do portal, o único erro sendo a data (o Chromium informa antes "autoridade inválida" e "nome
+    // inválido", que continuam recusados), o certificado emitido para esse host e vencido há no máximo 60 dias.
+    // Qualquer outro erro de certificado continua recusado e cai no aviso abaixo.
+    const _hostOk = F.aceitaCertVencido || '';
+    w.webContents.on('certificate-error', (ev, url, erro, cert, callback) => {
+      let host = ''; try { host = new URL(url).host; } catch (_) {}
+      const agora = Date.now() / 1000;
+      const cn = String((cert && cert.subject && cert.subject.commonName) || '').toLowerCase();
+      // o Chromium já confere o nome do site (esse erro vem antes do de data); aqui só exige que o certificado seja do mesmo órgão
+      const dom = _hostOk.split('.').slice(-4).join('.');                 // sefin.ro.gov.br
+      const nomeOk = cn === _hostOk || cn === dom || cn.endsWith('.' + dom) || (cn.startsWith('*.') && _hostOk.endsWith(cn.slice(1)));
+      const venc = cert && Number(cert.validExpiry);
+      const ok = !!_hostOk && host === _hostOk && erro === 'net::ERR_CERT_DATE_INVALID' && nomeOk
+        && venc && venc < agora && agora - venc <= 60 * 86400
+        && cert.issuerName && cert.issuerName !== cert.subjectName;
+      try { console.log(`inutilizadas: certificado de ${host} — ${erro} (vence ${venc ? new Date(venc * 1000).toISOString().slice(0, 10) : '?'}) → ${ok ? 'aceito (vencido)' : 'recusado'}`); } catch (_) {}
+      if (ok) { ev.preventDefault(); callback(true); w.setTitle(`FiscoCont+ · ${F.titulo} · certificado do site vencido em ${new Date(venc * 1000).toLocaleDateString('pt-BR')}`); }
+      else callback(false);
+    });
+    // Outro erro de certificado (HTTPS): o Electron recusa a página e a janela ficava em branco. Fecha e explica.
     w.webContents.on('did-fail-load', (_e, codigo, descr, url, principal) => {
       if (!principal || codigo > -200 || codigo <= -300) return;           // -200..-299 = erros de certificado
       const host = (() => { try { return new URL(url).host; } catch (_) { return 'o site'; } })();
       const vencido = codigo === -201;                                    // ERR_CERT_DATE_INVALID
-      acaba({ error: `${host} está com o certificado de segurança ${vencido ? 'vencido' : 'inválido'} (${descr}). `
-        + 'O problema é do site da SEFIN, não do FiscoCont+: o navegador também mostra "Sua conexão não é particular". '
-        + 'Tente de novo mais tarde, depois que a SEFIN renovar o certificado.' });
+      acaba({ error: `${host} está com o certificado de segurança ${vencido ? 'vencido há mais de 60 dias' : 'inválido'} (${descr}). `
+        + 'O problema é do site, não do FiscoCont+: o navegador também mostra "Sua conexão não é particular". '
+        + 'Por segurança o sistema não entra nesse caso. Tente de novo depois que o órgão renovar o certificado.' });
     });
     w.loadURL(F.url).catch(() => {});
     const t0 = Date.now();
