@@ -166,6 +166,37 @@ const JS_FISCAIS = `(() => { ${JS_BASE}
   }
   return { campos: out.slice(0, 15) }; })()`;
 
+// Todos os campos do formulário ligados ao contador, inclusive os ocultos (nome/id/rótulo com contab, contador, crc).
+// O portal respondeu "0001 CNPJ/CPF CONTABILISTA - Preenchimento obrigatório" com o CPF digitado no campo visível: o
+// valor que vai para o servidor pode estar em outro campo (oculto, preenchido pela busca do contador, ou um segundo
+// campo "Contabilista"). Isto mostra no passo a passo exatamente o que vai ser enviado.
+const JS_CAMPOS_CONT = `(() => { ${JS_BASE}
+  const rot = (i) => { let r = ''; const l = i.id && document.querySelector('label[for="' + i.id + '"]'); if (l) return limpa(l.innerText);
+    for (const e of document.querySelectorAll('label, td, th, span, b, strong, div')) { if (e.querySelector('input, select, textarea') || limpa(e.innerText).length > 60) continue;
+      if (e.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING) r = limpa(e.innerText); else break; } return r; };
+  const out = [];
+  for (const i of document.querySelectorAll('input:not([type=button]):not([type=submit]), select, textarea')) {
+    const nm = (i.name || '') + ' ' + (i.id || '') + ' ' + (i.getAttribute('formcontrolname') || '') + ' ' + (i.getAttribute('ng-model') || '');
+    const r = i.type === 'hidden' ? '' : rot(i);
+    if (!/contab|contador|crc/i.test(nm + ' ' + r)) continue;
+    out.push({ nome: limpa(nm), rot: r, tipo: i.type || i.tagName.toLowerCase(), v: String(i.value || ''), vis: vis(i), so: !!(i.readOnly || i.disabled),
+      marca: i.getAttribute('data-fc-campo') || '' });
+  }
+  return { campos: out.slice(0, 20) }; })()`;
+
+// Campo visível, editável e VAZIO de "Contabilista"/"Contador" que não é o que já recebeu o CPF: marca para digitar também.
+const JS_MARCA_CONTAB = `(() => { ${JS_BASE}
+  document.querySelectorAll('[data-fc-campo="cont2"]').forEach((e) => e.removeAttribute('data-fc-campo'));
+  const ja = document.querySelector('[data-fc-campo="cont"]');
+  const re = /(cnpj|cpf).{0,6}(contabilista|contador)|(contabilista|contador).{0,6}(cnpj|cpf)/i;
+  for (const i of document.querySelectorAll('input:not([type=hidden]):not([type=button]):not([type=submit])')) {
+    if (i === ja || !vis(i) || i.readOnly || i.disabled || String(i.value || '').replace(/\D/g, '')) continue;
+    const nm = (i.name || '') + ' ' + (i.id || '') + ' ' + (i.getAttribute('formcontrolname') || '') + ' ' + (i.placeholder || '');
+    const l = i.id && document.querySelector('label[for="' + i.id + '"]');
+    if (re.test(nm) || /contabilista/i.test(nm) || (l && re.test(limpa(l.innerText)))) { i.setAttribute('data-fc-campo', 'cont2'); i.scrollIntoView({ block: 'center' }); return { ok: true, nome: limpa(nm) }; }
+  }
+  return null; })()`;
+
 const jsClicaSalvar = () => `(() => { ${JS_BASE}
   window.__fcMsgs = [];
   window.alert = (m) => { window.__fcMsgs.push(String(m)); };
@@ -607,14 +638,30 @@ async function cadastrar({ ies, dataInicio }) {
           await _noFrame(res.fr, jsFoca('cont'));
           await wc.insertText(ct.cpf);
           await _sleep(400);
+          // sai do campo com um Tab de verdade (a busca do contador no portal roda nessa saída) e confere depois
+          try { wc.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' }); wc.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' }); } catch (_) {}
+          await _sleep(500);
           const c1 = await _noFrame(res.fr, jsSair('cont'));
           if (!c1 || _so(c1.v) !== ct.cpf) {
             await _print(`contador_${ie}.png`);
             throw new Error(`o CPF do contador não ficou no campo (ficou "${(c1 && c1.v) || ''}") — nada foi salvo`);
           }
           await _sleep(3500);   // espera a busca do contador no portal
+          // um segundo campo "CNPJ/CPF Contabilista" vazio (visível): também recebe o CPF, digitado
+          const m2 = await _noFrame(res.fr, JS_MARCA_CONTAB).catch(() => null);
+          if (m2 && m2.ok) {
+            await _noFrame(res.fr, jsFoca('cont2'));
+            await wc.insertText(ct.cpf);
+            try { wc.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' }); wc.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' }); } catch (_) {}
+            const c2 = await _noFrame(res.fr, jsSair('cont2'));
+            P.log(`${ie}: campo "Contabilista" (${m2.nome || 'sem nome'}) também recebeu o CPF → ${(c2 && c2.v) || '(vazio)'}`);
+            await _sleep(2500);
+          }
           const fi = await _noFrame(res.fr, JS_FISCAIS).catch(() => null);
           P.log(`${ie}: antes de salvar · ${((fi && fi.campos) || []).join(' | ') || 'sem campos lidos'}`);
+          const cc = await _noFrame(res.fr, JS_CAMPOS_CONT).catch(() => null);
+          const resumo = ((cc && cc.campos) || []).map((x) => `${x.rot || x.nome || '?'} [${x.tipo}${x.vis ? '' : ', oculto'}${x.so ? ', só leitura' : ''}${x.marca ? ', ' + x.marca : ''}] = ${x.v ? (_so(x.v) === ct.cpf ? 'CPF do contador' : _so(x.v).length >= 11 ? `(número com ${_so(x.v).length} dígitos)` : x.v.slice(0, 40)) : '(vazio)'}`);
+          P.log(`${ie}: campos do contador antes de salvar · ${resumo.join(' | ') || 'nenhum achado'}`);
           const sv = await _noFrame(res.fr, jsClicaSalvar());
           if (sv && sv.erro) throw new Error(sv.erro);
           await _sleep(3000);
@@ -628,7 +675,7 @@ async function cadastrar({ ies, dataInicio }) {
           reg.ok = gravou;
           reg.data = ver.r.data;
           reg.msg = gravou ? `cadastrado · data de início ${ver.r.data || data}` : `o portal não gravou${msgs.length ? `: ${msgs.join(' · ')}` : ''}`;
-          if (!gravou) await _print(`contador_${ie}.png`);
+          if (!gravou) { await _print(`contador_${ie}.png`); if (resumo.length) reg.msg += ` · campos do contador antes de salvar: ${resumo.join(' | ')}`.slice(0, 600); }
           await f.setDoc(f.doc(db, COL, ie), {
             ie, data: ver.r.data, contador: _so(ver.r.contador), situacao: _situacao(ver.r, ct.cpf), lidoEm: new Date().toISOString(), erro: '',
             cadastro: { em: new Date().toISOString(), por: ses.nome || ses.email || '', ok: gravou, msg: reg.msg },
@@ -652,4 +699,4 @@ async function cadastrar({ ies, dataInicio }) {
 }
 
 module.exports = { init, ler, dados, cadastrar, importarClientes, contador: () => { _exige(); const c = contador(); return { nome: c.nome, mascara: c.mascara, ok: !!c.cpf } },
-  _t: { JS_PROC, JS_PROC_TUDO, JS_PROC_PROX, jsClicaAba, _avalia, _cruzar, jsPreparar, jsFoca, jsSair, JS_FISCAIS, jsClicaSalvar, JS_POS, JS_FORM } };
+  _t: { JS_CAMPOS_CONT, JS_MARCA_CONTAB, JS_PROC, JS_PROC_TUDO, JS_PROC_PROX, jsClicaAba, _avalia, _cruzar, jsPreparar, jsFoca, jsSair, JS_FISCAIS, jsClicaSalvar, JS_POS, JS_FORM } };
