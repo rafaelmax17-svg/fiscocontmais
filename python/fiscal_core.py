@@ -290,6 +290,7 @@ def parse_sped(path):
 
         if reg == '0000':
             empresa = {
+                'cod_fin': f[3].strip(),   # 0 = original, 1 = substituto (retificador)
                 'periodo_ini': _dt(f[4]), 'periodo_fim': _dt(f[5]),
                 'periodo': f'{_dt(f[4])} a {_dt(f[5])}',
                 'empresa': f[6].strip(), 'cnpj': f[7].strip(), 'uf': f[9].strip(),
@@ -563,6 +564,9 @@ def parse_sped(path):
         'total_doc_valor': tot_doc_valor,
         'total_doc_icms': tot_doc_icms,
         'top_fornecedores': forn,
+        # todos os fornecedores do mês (o Dashboard em lote soma vários meses: só o top 8 de cada um daria um ranking errado)
+        'fornecedores_todos': [{'nome': participantes.get(cp, {}).get('nome', cp), 'cnpj': participantes.get(cp, {}).get('cnpj', ''), 'valor': round(v, 2)}
+                               for cp, v in forn_val.items() if v],
         'top_produtos': prod,
         'entradas_index': entradas,      # p/ conferência (chave -> dados)
         'cfop_por_chave': cfop_por_chave,  # p/ Classificação de Frete (chave -> {cfop: valor})
@@ -3844,6 +3848,22 @@ def main(argv):
             _out(optc('--json', 'resumo.json'), json.dumps(resumo, ensure_ascii=False))
         print('SPED corrigido gerado:', saida)
         print('resumo:', json.dumps(resumo, ensure_ascii=False))
+        return 0
+
+    # Dashboard em lote (só Admin): vários SPEDs (meses e filiais da mesma empresa) num dashboard só
+    if modo == 'dash-lote':
+        args = argv[1:]
+
+        def optl(name, default=None):
+            return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
+        import dashboard_lote
+        with open(optl('--lista'), encoding='utf-8') as fh:
+            caminhos = json.load(fh)
+        dados = dashboard_lote.montar(caminhos, parse_sped)
+        _out(optl('--html', 'dash_lote.html'), dashboard_lote.gerar_html(dados, _logo_uri()))
+        if optl('--json'):
+            _out(optl('--json'), json.dumps({'resumo': dados['resumo'], 'avisos': dados['avisos']}, ensure_ascii=False))
+        print('Dashboard em lote gerado')
         return 0
 
     # "desoneracao" não depende de SPED nenhum — só dos XMLs de entrada.

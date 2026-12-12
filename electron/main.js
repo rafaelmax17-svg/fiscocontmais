@@ -5459,6 +5459,71 @@ ipcMain.handle('fiscal:dashboard', async (_evt, spedPath) => {
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
+// ---- Dashboard (SPED) em lote — só Admin por enquanto: vários meses e filiais da mesma empresa ----
+let _loteHtml = '', _loteNome = '';
+function _ehSpedFiscal(arq) {
+  try { const fd = fs.openSync(arq, 'r'); const b = Buffer.alloc(24); fs.readSync(fd, b, 0, 24, 0); fs.closeSync(fd);
+    return /^\|0000\|0\d\d\|/.test(b.toString('latin1').replace(/^﻿|^ï»¿/, '')); } catch (_) { return false; }
+}
+function _speds(pasta, out = [], nivel = 0) {
+  if (nivel > 6 || out.length >= 3000) return out;
+  let itens = []; try { itens = fs.readdirSync(pasta, { withFileTypes: true }); } catch (_) { return out; }
+  for (const it of itens) {
+    const p = path.join(pasta, it.name);
+    if (it.isDirectory()) _speds(p, out, nivel + 1);
+    else if (/\.txt$/i.test(it.name) && _ehSpedFiscal(p)) out.push(p);
+    if (out.length >= 3000) break;
+  }
+  return out;
+}
+ipcMain.handle('fiscal:pickSpedsLote', (_evt, { pasta } = {}) => _adm(async () => {
+  if (pasta) {
+    const r = await dialog.showOpenDialog(mainWindow, { title: 'Escolha a pasta com os SPED Fiscal (procura também nas subpastas)', properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    const lista = _speds(r.filePaths[0]);
+    if (!lista.length) throw new Error('Nenhum arquivo do SPED Fiscal (.txt) nesta pasta nem nas subpastas.');
+    return { paths: lista, pasta: r.filePaths[0] };
+  }
+  const r = await dialog.showOpenDialog(mainWindow, { title: 'Selecione os arquivos do SPED Fiscal (vários meses e filiais)', filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }], properties: ['openFile', 'multiSelections'] });
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  return { paths: r.filePaths };
+}));
+ipcMain.handle('fiscal:dashLote', (_evt, paths) => _adm(async () => {
+  const lista = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && fs.existsSync(p));
+  if (!lista.length) throw new Error('Nenhum arquivo escolhido.');
+  const base = path.join(os.tmpdir(), `fc_lote_${Date.now()}`);
+  fs.writeFileSync(base + '_lista.json', JSON.stringify(lista));
+  try {
+    await runFiscal(['dash-lote', '--lista', base + '_lista.json', '--html', base + '.html', '--json', base + '.json'], base + '.html');
+    _loteHtml = fs.readFileSync(base + '.html', 'utf-8');
+    const info = JSON.parse(fs.readFileSync(base + '.json', 'utf-8'));
+    _loteNome = (info.resumo && info.resumo.empresa) || 'Empresa';
+    return { html: _loteHtml, resumo: info.resumo, avisos: info.avisos };
+  } finally { for (const x of ['_lista.json', '.html', '.json']) fs.unlink(base + x, () => {}); }
+}));
+// exportação para o cliente: o mesmo painel, já no filtro da tela, sem o quadro da importação e sem os filtros
+ipcMain.handle('fiscal:dashLoteExport', (_evt, { formato, filtro } = {}) => _adm(async () => {
+  if (!_loteHtml) throw new Error('Importe os arquivos em lote primeiro.');
+  const f = { est: Number.isInteger(filtro && filtro.est) ? filtro.est : -1, per: String((filtro && filtro.per) || 'tudo').replace(/[^\w-]/g, '') };
+  const html = _loteHtml.replace('<script>', `<style>.so-tela{display:none!important}</style><script>window.__FILTRO=${JSON.stringify(f)};</script><script>`);
+  const nome = `Dashboard consolidado - ${_loteNome}`.replace(/[\\/:*?"<>|]/g, '').slice(0, 120);
+  const pdf = formato === 'pdf';
+  const r = await dialog.showSaveDialog(mainWindow, { title: 'Salvar o dashboard consolidado', defaultPath: path.join(app.getPath('documents'), `${nome}.${pdf ? 'pdf' : 'html'}`),
+    filters: [pdf ? { name: 'PDF', extensions: ['pdf'] } : { name: 'HTML', extensions: ['html'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  if (!pdf) { fs.writeFileSync(r.filePath, html, 'utf-8'); shell.openPath(r.filePath); return { arquivo: r.filePath }; }
+  const tmp = path.join(os.tmpdir(), `fc_lote_pdf_${Date.now()}.html`);
+  fs.writeFileSync(tmp, html, 'utf-8');
+  const w = new BrowserWindow({ show: false, width: 1400, height: 1000, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  try {
+    await w.loadFile(tmp);
+    await new Promise((ok) => setTimeout(ok, 700));      // o painel se desenha por script
+    fs.writeFileSync(r.filePath, await w.webContents.printToPDF({ landscape: true, printBackground: true, pageSize: 'A4', margins: { marginType: 'custom', top: 0.3, bottom: 0.3, left: 0.3, right: 0.3 } }));
+  } finally { w.destroy(); fs.unlink(tmp, () => {}); }
+  shell.openPath(r.filePath);
+  return { arquivo: r.filePath };
+}));
+
 ipcMain.handle('fiscal:documentos', async (_evt, spedPath) => {
   if (!spedPath) return { error: 'Selecione o SPED.' };
   const htmlOut = path.join(os.tmpdir(), `fc_docs_${Date.now()}.html`);

@@ -517,6 +517,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0l-4 4m4-4l4 4M6 19h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Importar SPED Fiscal (.txt)
           </button>
+          <span class="lote-wrap" data-group="admin-only" style="position:relative;margin-left:8px">
+            <button class="act inv-export" id="btnSpedLote" title="Só Admin: vários SPED Fiscal (meses e filiais da mesma empresa) num dashboard consolidado">Importar em lote ▾</button>
+            <span class="lote-menu" id="spedLoteMenu" hidden><button data-lote="arquivos">Escolher os arquivos</button><button data-lote="pasta">Escolher uma pasta (procura nas subpastas)</button></span>
+          </span>
           <span id="spedArqNome" style="font-size:12px;color:var(--muted,#7a83a6);margin-left:10px;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
           <span class="fiscal-spacer"></span>
           <button class="act inv-export" id="btnSpedHtml" disabled title="Relatório do cliente (modelo novo)">Exportar HTML p/ cliente</button>

@@ -700,6 +700,7 @@ function resetSpedGlobal() {
   FISCAL.docsSped = null;
   FISCAL.freteSped = null; FISCAL.freteXmls = null;
   FISCAL.auditSped = null;
+  FISCAL.dashLote = false;
 
   const pares = [
     ['#btnConfSped', '#btnConfXmls'],
@@ -758,6 +759,7 @@ function bindFiscal() {
     const fr = $('#spedFrame');
     fr.srcdoc = res.html;
     FISCAL.dashSped = pick.path;   // a exportação p/ cliente usa exatamente o arquivo do dashboard da tela
+    FISCAL.dashLote = false;
     fr.hidden = false; $('#spedEmpty').hidden = true;
     $('#btnSpedHtml').disabled = false; $('#btnSpedPdf').disabled = false;
 
@@ -780,8 +782,43 @@ function bindFiscal() {
     const lb = $('#spedArqNome'); if (lb) { lb.textContent = 'Arquivo: ' + nomeArq; lb.title = pick.path; }
     toast('Dashboard gerado: ' + (res.empresa || '') + ' · ' + nomeArq);
   });
-  $('#btnSpedHtml').addEventListener('click', () => exportFiscal('dashboard', 'html'));
-  $('#btnSpedPdf').addEventListener('click', () => exportFiscal('dashboard', 'pdf'));
+  // exportação: no modo lote (só Admin) sai o consolidado, no filtro que está na tela
+  const _exportDash = async (fmt) => {
+    if (!FISCAL.dashLote) return exportFiscal('dashboard', fmt);
+    let filtro = null; try { filtro = $('#spedFrame').contentWindow.__filtroAtual(); } catch (_) {}
+    overlay(true, fmt === 'pdf' ? 'Gerando o PDF do consolidado…' : 'Salvando o consolidado…');
+    const r = await window.fiscocont.fiscal.dashLoteExport(fmt, filtro);
+    overlay(false);
+    if (r.error) toast(r.error, true); else if (r.arquivo) toast('Salvo: ' + r.arquivo);
+  };
+  $('#btnSpedHtml').addEventListener('click', () => _exportDash('html'));
+  $('#btnSpedPdf').addEventListener('click', () => _exportDash('pdf'));
+
+  // ---- Dashboard em lote (só Admin): vários meses e filiais da mesma empresa ----
+  const loteMenu = $('#spedLoteMenu');
+  if (loteMenu) {
+    $('#btnSpedLote').addEventListener('click', (ev) => { ev.stopPropagation(); loteMenu.hidden = !loteMenu.hidden; });
+    document.addEventListener('click', () => { loteMenu.hidden = true; });
+    loteMenu.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('button[data-lote]'); if (!b) return;
+      loteMenu.hidden = true;
+      const pk = await window.fiscocont.fiscal.pickSpedsLote(b.dataset.lote === 'pasta');
+      if (pk.error) { toast(pk.error, true); return; }
+      if (pk.canceled || !pk.paths || !pk.paths.length) return;
+      overlay(true, `Lendo ${pk.paths.length} arquivo${pk.paths.length > 1 ? 's' : ''} do SPED e montando o consolidado…`);
+      const res = await window.fiscocont.fiscal.dashLote(pk.paths);
+      overlay(false);
+      if (res.error) { toast(res.error, true); return; }
+      const fr = $('#spedFrame');
+      fr.srcdoc = res.html;
+      FISCAL.dashLote = true; FISCAL.dashSped = null;
+      fr.hidden = false; $('#spedEmpty').hidden = true;
+      $('#btnSpedHtml').disabled = false; $('#btnSpedPdf').disabled = false;
+      const R = res.resumo || {};
+      const lb = $('#spedArqNome'); if (lb) { lb.textContent = `Lote: ${R.usados} de ${R.arquivos} arquivos · ${R.estabs} estabelecimento(s) · ${R.comps} competência(s)`; lb.title = pk.pasta || pk.paths.join('\n'); }
+      toast(`Consolidado gerado: ${R.empresa || ''} · ${R.usados} arquivo(s)`);
+    });
+  }
 
   // ---- Conferência ----
   $('#btnConfSped').addEventListener('click', async () => {
