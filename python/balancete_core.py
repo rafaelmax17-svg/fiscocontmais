@@ -76,6 +76,7 @@ class Conta:
     lado_saldo_atual: Optional[str] = None
     invertido: bool = False
     subgrupo: Optional[str] = None   # 'CIRCULANTE' / 'NAO_CIRCULANTE' (quando o balancete traz)
+    classificacao: Optional[str] = None   # ex.: 1.1.1.01.001 (quando o balancete traz a coluna Classificação)
 
 
 # ---- Cabeçalho / metadados ------------------------------------------------
@@ -140,20 +141,56 @@ def _cluster_linhas(chars):
     return linhas
 
 
+def _junta_chars(chars):
+    """Junta os caracteres; um vão largo (colunas Código | Classificação | Descrição) vira espaço."""
+    out, ant = [], None
+    for c in chars:
+        if ant is not None and c['text'] != ' ' and (not out or out[-1] != ' '):
+            if c['x0'] - ant['x1'] > 0.6 * (c.get('size') or 6):
+                out.append(' ')
+        out.append(c['text'])
+        ant = c
+    return ''.join(out)
+
+
+def _claro(o):
+    """Texto quase branco (cinza ≥ 0,85): cópia oculta do rótulo que alguns PDFs do Domínio trazem por baixo."""
+    if o.get('object_type') != 'char':
+        return False
+    cor = o.get('non_stroking_color')
+    if cor is None:
+        return False
+    try:
+        vals = list(cor) if isinstance(cor, (list, tuple)) else [cor]
+        vals = [float(v) for v in vals]
+    except (TypeError, ValueError):
+        return False
+    if len(vals) == 1:
+        return vals[0] >= 0.85
+    if len(vals) == 3:
+        return min(vals) >= 0.85
+    if len(vals) == 4:          # CMYK: claro = quase sem tinta
+        return max(vals) <= 0.15
+    return False
+
+
+_CLASSIF = re.compile(r'^\s*(\d+(?:\.\d+)*)\s+(.*)$', re.DOTALL)
+
+
 def _melhor_rotulo(desc_chars):
     """
     Dentre as cópias sobrepostas do rótulo, escolhe a cópia 'código+descrição'
     (a que começa com dígitos). Prioriza negrito (=> sintética).
     Retorna (codigo, descricao, sintetica).
     """
-    # separa em sub-linhas por 'top' fino
+    # separa em sub-linhas por 'top' fino (e pelo tamanho da fonte: cópias do rótulo em outro tamanho)
     subs = {}
     for c in desc_chars:
-        subs.setdefault(round(c['top'] / _SUBROW_TOL), []).append(c)
+        subs.setdefault((round(c['top'] / _SUBROW_TOL), round(c.get('size', 0), 1)), []).append(c)
     candidatos = []
     for grp in subs.values():
         bold = any('Bold' in c['fontname'] for c in grp)
-        s = ''.join(c['text'] for c in sorted(grp, key=lambda c: c['x0'])).strip()
+        s = _junta_chars(sorted(grp, key=lambda c: c['x0'])).strip()
         if s:
             candidatos.append((bold, s))
     if not candidatos:
@@ -181,6 +218,7 @@ _SECOES = [
     (re.compile(r'CUSTOS\s+E\s+DESPESAS'),            'RESULTADO_DESP', 'D'),
     (re.compile(r'^CUSTOS\b'),                        'RESULTADO_DESP', 'D'),
     (re.compile(r'^DESPESAS\b'),                      'RESULTADO_DESP', 'D'),
+    (re.compile(r'CONTAS\s+DE\s+APURA[ÇC][ÃA]O'),      'APURACAO', 'D'),
     (re.compile(r'RESULTADO\s*-\s*RECEITAS'),         'RESULTADO_REC', 'C'),
     (re.compile(r'^RECEITAS\b'),                      'RESULTADO_REC', 'C'),
 ]
@@ -232,7 +270,11 @@ def parse_balancete(pdf_path: str) -> dict:
         em_resumo = False
         anchors = list(_COL_ANCHORS)   # reserva; atualiza ao achar cabeçalho
 
+        tem_classif = False
         for page in pdf.pages:
+            page = page.filter(lambda o: not _claro(o))     # tira a cópia oculta (quase branca) do rótulo
+            if any(w['text'].lower().startswith('classifica') for w in page.extract_words()[:80]):
+                tem_classif = True
             det = _detectar_colunas(page)
             if det:
                 anchors = det
@@ -258,6 +300,11 @@ def parse_balancete(pdf_path: str) -> dict:
                 desc_cut = (min(val_x0s) - 2) if val_x0s else _DESC_MAX_X
                 desc_chars = [c for c in linha if c['x1'] < desc_cut]
                 codigo, desc, sintetica = _melhor_rotulo(desc_chars)
+                classif = None
+                if tem_classif and codigo:
+                    mc = _CLASSIF.match(desc)
+                    if mc:
+                        classif, desc = mc.group(1), mc.group(2).strip()
                 if not desc:
                     continue
 
@@ -278,7 +325,11 @@ def parse_balancete(pdf_path: str) -> dict:
                                  "linha": desc}
 
                 # atualiza seção corrente (fora do resumo)
-                sec = _classifica_secao(desc)
+                # com a coluna Classificação, só os níveis 1 e 2 mudam a seção ("1.1.6 DESPESAS PAGAS ANTECIPADAMENTE"
+                # é do Ativo, não do resultado)
+                sec = _classifica_secao(desc) if (classif is None or classif.count('.') <= 1) else None
+                if sec and classif is not None and classif.count('.') == 1 and grupo_atual == 'APURACAO':
+                    sec = None          # "5.1 CUSTOS DOS PRODUTOS…" continua nas Contas de Apuração
                 if sec and not em_resumo:
                     grupo_atual, nat_atual = sec
 
@@ -312,7 +363,7 @@ def parse_balancete(pdf_path: str) -> dict:
                     continue
                 if em_resumo:
                     continue
-                if grupo_atual is None:
+                if grupo_atual is None or grupo_atual == 'APURACAO':
                     continue
                 # linha de total/seção "TOTAL ..." -> ignora como conta analítica
                 if dU.startswith('TOTAL '):
@@ -338,7 +389,21 @@ def parse_balancete(pdf_path: str) -> dict:
                     saldo_atual=st[0], lado_saldo_atual=lado_st,
                     invertido=invertido,
                     subgrupo=(subgrupo_atual if grupo_atual in ('ATIVO', 'PASSIVO') else None),
+                    classificacao=classif,
                 ))
+
+    avisos = []
+    _resultado_encerrado(contas, totais, resultado, avisos)
+
+    # totais do resumo não lidos (layout diferente): usa as contas de 1º nível
+    if 'ativo' not in totais or 'passivo' not in totais:
+        topo = {}
+        for c in contas:
+            if c.sintetica and c.grupo in ('ATIVO', 'PASSIVO') and c.grupo not in topo and re.fullmatch(r'ATIVO|PASSIVO', c.descricao.upper().strip()):
+                topo[c.grupo] = (c.saldo_atual, c.lado_saldo_atual)
+        if 'ATIVO' in topo and 'PASSIVO' in topo:
+            totais.setdefault('ativo', topo['ATIVO'])
+            totais.setdefault('passivo', topo['PASSIVO'])
 
     invertidas = [c for c in contas if c.invertido]
     invertidas.sort(key=lambda c: -c.saldo_atual)
@@ -353,6 +418,8 @@ def parse_balancete(pdf_path: str) -> dict:
         p = totais['passivo'][0]
         dif = round(abs(a - p), 2)
         bate_result = abs(dif - round(resultado['valor'], 2)) < 0.02
+        if resultado.get('encerrado'):     # resultado já transferido para o PL: Ativo tem de bater com Passivo
+            bate_result = dif < 0.02
         conf = {
             "ativo": a, "passivo": p, "diferenca": dif,
             "fecha_com_resultado": bate_result,
@@ -367,7 +434,80 @@ def parse_balancete(pdf_path: str) -> dict:
         "invertidas": [asdict(c) for c in invertidas],
         "todas": [asdict(c) for c in contas],
         "dre": dre,
+        "avisos": avisos,
     }
+
+
+def _resultado_encerrado(contas, totais, resultado, avisos):
+    """Balancete emitido DEPOIS do encerramento: as contas de resultado estão zeradas (débito = crédito) e o
+    lucro/prejuízo já foi para o PL. Sem isso a DRE saía toda zerada.
+    Refaz o saldo de cada conta de resultado pela movimentação do período: despesa = débito, (-) redutora de
+    custo = crédito, receita = crédito, (-) dedução = débito. As sintéticas são a soma das filhas pela
+    Classificação. O resultado oficial é o transferido para o PL (conta "LUCRO/PREJUÍZO DO EXERCÍCIO")."""
+    res = [c for c in contas if c.grupo in ('RESULTADO_REC', 'RESULTADO_DESP')]
+    if not res or any(abs(c.saldo_atual) > 0.004 for c in res) or not any(c.debito > 0 for c in res):
+        return
+    anal = [c for c in res if not c.sintetica]
+    if not anal or sum(1 for c in res if c.classificacao) < len(res) * 0.8:
+        avisos.append('As contas de resultado estão zeradas (balancete emitido depois do encerramento) e o balancete não traz a '
+                      'coluna Classificação: a DRE não pôde ser refeita. Emita o balancete sem o encerramento do resultado.')
+        return
+
+    def assinado(c):          # + = lado natural do grupo
+        if c.grupo == 'RESULTADO_DESP':
+            return -c.credito if c.redutora else c.debito
+        return -c.debito if c.redutora else c.credito
+
+    for c in anal:
+        v = assinado(c)
+        c.saldo_atual = round(abs(v), 2)
+        nat = 'D' if c.grupo == 'RESULTADO_DESP' else 'C'
+        c.lado_saldo_atual = (nat if v >= 0 else ('C' if nat == 'D' else 'D')) if v else None
+    for c in res:
+        if not c.sintetica:
+            continue
+        pref = (c.classificacao or '') + '.'
+        v = sum(assinado(a) for a in anal if a.grupo == c.grupo and (a.classificacao or '').startswith(pref))
+        if not c.classificacao:
+            continue
+        nat = 'D' if c.grupo == 'RESULTADO_DESP' else 'C'
+        c.saldo_atual = round(abs(v), 2)
+        c.lado_saldo_atual = (nat if v >= 0 else ('C' if nat == 'D' else 'D')) if v else None
+
+    rec = sum(assinado(a) for a in anal if a.grupo == 'RESULTADO_REC')
+    desp = sum(assinado(a) for a in anal if a.grupo == 'RESULTADO_DESP')
+    if not (totais.get('receitas') or (0,))[0]:
+        totais['receitas'] = (round(rec, 2), 'C')
+    if not (totais.get('despesas') or (0,))[0]:
+        totais['despesas'] = (round(desp, 2), 'D')
+    calc = round(rec - desp, 2)
+
+    # resultado transferido para o PL: conta de passagem com débito = crédito
+    pl = None
+    for c in contas:
+        d = c.descricao.upper()
+        if c.grupo in ('PL', 'PASSIVO') and not c.sintetica and re.search(r'(LUCRO|PREJU[IÍ]ZO|RESULTADO)S?\s+D[OE]\s+EXERC', d) \
+                and c.debito > 0 and abs(c.debito - c.credito) < 0.02:
+            pl = (c.credito, 'PREJUÍZO' if 'PREJU' in d else 'LUCRO', c.descricao)
+            break
+    if pl:
+        sinal = -1 if pl[1] == 'PREJUÍZO' else 1
+        oficial = round(pl[0] * sinal, 2)
+        resultado.update({'valor': abs(oficial), 'lado': 'D' if oficial < 0 else 'C',
+                          'tipo': 'PREJUÍZO' if oficial < 0 else 'LUCRO', 'linha': pl[2], 'encerrado': True})
+        dif = round(abs(oficial) - abs(calc), 2)
+        txt = (f'As contas de resultado estão zeradas: o balancete foi emitido depois do encerramento. A DRE foi refeita pela '
+               f'movimentação do período (soma R$ {_brl(abs(calc))}) e o resultado mostrado é o transferido para o PL '
+               f'("{pl[2]}": R$ {_brl(pl[0])}).')
+        if abs(dif) >= 0.02:
+            txt += (f' Diferença de R$ {_brl(abs(dif))} entre os dois: provável estorno dentro de alguma conta de resultado, '
+                    f'que a movimentação não separa. Para a DRE exata, emita o balancete sem o encerramento.')
+        avisos.append(txt)
+    else:
+        resultado.update({'valor': abs(calc), 'lado': 'D' if calc < 0 else 'C',
+                          'tipo': 'PREJUÍZO' if calc < 0 else 'LUCRO', 'linha': 'pela movimentação', 'encerrado': True})
+        avisos.append(f'As contas de resultado estão zeradas: o balancete foi emitido depois do encerramento. A DRE e o resultado '
+                      f'(R$ {_brl(abs(calc))}) foram refeitos pela movimentação do período e podem incluir estornos.')
 
 
 def _montar_dre(contas, totais, resultado) -> dict:
@@ -486,20 +626,39 @@ def _montar_dre_completa(contas):
     subtotais/rótulos redundantes). Devolve (grupos_para_tabela, despesas_por_tipo_donut)."""
     grupos = []
     current = None
+    macro_cls = {}          # classificação → macro reconhecido pelo título (para os subgrupos herdarem)
+
+    def assinado(c):        # saldo do lado contrário ao do grupo (ex.: "(-) ESTOQUE FINAL" nos custos) entra negativo
+        if c.grupo != 'RESULTADO_DESP':      # deduções da receita já saem com sinal pela própria DRE
+            return c.saldo_atual
+        return -c.saldo_atual if (c.lado_saldo_atual and c.lado_saldo_atual != 'D') else c.saldo_atual
+
     for c in contas:
         if c.grupo not in ('RESULTADO_REC', 'RESULTADO_DESP'):
             continue
         if c.sintetica:
+            pats = _MACRO_REC if c.grupo == 'RESULTADO_REC' else _MACRO_DESP
             fallback = 'outras_receitas' if c.grupo == 'RESULTADO_REC' else 'despesas_administrativas'
-            macro = _macro_de(c.descricao, _MACRO_REC if c.grupo == 'RESULTADO_REC' else _MACRO_DESP, fallback)
+            macro = _macro_de(c.descricao, pats, None)
+            if macro is None and c.classificacao:
+                partes = c.classificacao.split('.')
+                for n in range(len(partes) - 1, 0, -1):
+                    m = macro_cls.get('.'.join(partes[:n]))
+                    if m:
+                        macro = m
+                        break
+            if macro is None:
+                macro = fallback
+            elif c.classificacao and _macro_de(c.descricao, pats, None):
+                macro_cls[c.classificacao] = macro
             current = {'macro': macro, 'rec_or_desp': c.grupo, 'titulo': c.descricao.strip(),
-                       'valor': c.saldo_atual, 'filhos': []}
+                       'valor': assinado(c), 'filhos': []}
         else:
             if current is None:
                 continue
             if not grupos or grupos[-1] is not current:
                 grupos.append(current)
-            current['filhos'].append({'descricao': c.descricao.strip(), 'valor': c.saldo_atual})
+            current['filhos'].append({'descricao': c.descricao.strip(), 'valor': assinado(c)})
 
     grupos = [g for g in grupos if g['filhos']]
     grupos.sort(key=lambda g: _ORDEM_MACRO.index(g['macro']) if g['macro'] in _ORDEM_MACRO else 99)
@@ -517,6 +676,15 @@ def _montar_dre_completa(contas):
     ]
     despesas_por_tipo.sort(key=lambda d: -d['valor'])
     return grupos, despesas_por_tipo
+
+
+def _avisos_html(dados: dict) -> str:
+    av = dados.get("avisos") or []
+    if not av:
+        return ""
+    itens = "".join(f'<div style="margin:2px 0">⚠ {_esc_html(a)}</div>' for a in av)
+    return ('<div style="background:#fff7e6;border:1px solid #f5c26b;color:#7a4b00;border-radius:12px;'
+            f'padding:10px 14px;margin:0 0 14px;font-size:12.5px;line-height:1.45">{itens}</div>')
 
 
 def _brl(v: float) -> str:
@@ -612,6 +780,11 @@ def calcular_indicadores(dados: dict) -> dict:
     IMOB_KW = ("IMOBILIZADO", "IMÓVEIS", "IMOVEIS", "VEÍCULO", "VEICULO", "MÁQUINA", "MAQUINA",
                "MÓVEIS", "MOVEIS", "INSTALA", "EQUIPAMENTO", "FERRAMENTA", "ELETRO", "COMPUTAD")
 
+    # com a coluna Classificação: imobilizado = tudo abaixo da sintética "IMOBILIZADO" do Ativo (terrenos,
+    # edificações e a depreciação acumulada, que a busca por palavra não pega)
+    pref_imob = [c["classificacao"] + "." for c in todas if c.get("sintetica") and c.get("grupo") == "ATIVO"
+                 and c.get("classificacao") and re.match(r"IMOBILIZADO\b", (c.get("descricao") or "").upper().strip())]
+
     ativo_total = passivo_terceiros = pl = 0.0
     estoques = imobilizado = 0.0
     ac = pc = 0.0
@@ -633,7 +806,10 @@ def calcular_indicadores(dados: dict) -> dict:
                 n_nao_circ += 1
             if any(k in desc for k in ("ESTOQUE", "MERCADORIA")):
                 estoques += v
-            if any(k in desc for k in IMOB_KW):
+            if pref_imob:
+                if any((c.get("classificacao") or "").startswith(p) for p in pref_imob):
+                    imobilizado += v
+            elif any(k in desc for k in IMOB_KW):
                 imobilizado += v
         elif g == "PASSIVO":
             passivo_terceiros += v
@@ -1094,6 +1270,7 @@ border-radius:3px;margin-left:6px;vertical-align:1px}}
     </div>
     <div class="brand">{('<img class="brand-logo" src="' + _logo_data_uri() + '" alt="Liddera">') if _logo_data_uri() else '<div class="t">LIDDERA</div>'}<div class="t">LIDDERA</div>Contabilidade<br>Análise de Balancete</div>
   </div>
+  {_avisos_html(dados)}
   {dashboard}
   {balancete}
   {interna}
@@ -1493,6 +1670,7 @@ tr.dre2-res td:last-child{{text-align:right;font-size:15px}}
 <div class="wrap">
   <div class="hdr">{logo_html}<div><b>{'Liddera | Inteligência em Negócios' if cliente else 'FiscoCont+ · Módulo Contábil'}</b><div class="sub">DRE completa, conta por conta</div></div></div>
   <div class="band"><h1>{md["empresa"]}</h1><div class="m">CNPJ {md["cnpj"]} · {md["periodo"]}</div></div>
+  {'' if cliente else _avisos_html(dados)}
 
   <div class="card"><h3>Receitas e despesas por tipo</h3>
     <div class="dre2-2col">
