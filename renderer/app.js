@@ -6877,6 +6877,7 @@ function inutInit() {
       fr.onload = () => { try { fr.contentWindow.postMessage({ fc: 'pode', v: !!(window._podeModulo && window._podeModulo('fiscal-inut-enviar')) }, '*'); } catch (_) {} };
       fr.srcdoc = r.html;
       $('#btnInutXlsx').disabled = false;
+      $('#btnInutHtml').disabled = false;
       mostraSel();
       return r.res;
     } catch (e) { overlay(false); toast('Falha: ' + e.message, true); return null; }
@@ -6970,6 +6971,14 @@ function inutInit() {
       await conferir('Atualizando a conferência…');
     });
   };
+  $('#btnInutHtml').addEventListener('click', async () => {
+    overlay(true, 'Montando o HTML…');
+    const r = await fis.inutExportarHtml();
+    overlay(false);
+    if (!r || r.canceled) return;
+    if (r.error) { toast(r.error, true); return; }
+    toast('HTML salvo.');
+  });
   $('#btnInutXlsx').addEventListener('click', async () => {
     overlay(true, 'Montando o Excel…');
     const r = await fis.inutExportar();

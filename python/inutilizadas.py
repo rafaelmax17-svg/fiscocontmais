@@ -439,8 +439,20 @@ $('#q').oninput=ev=>{busca=ev.target.value.trim().toLowerCase();desenha();};dese
 </script></body></html>'''
 
 
-def gerar_html(res, caminho):
+def gerar_html(res, caminho, exportar=False, logo=''):
+    """exportar=True: arquivo para guardar/enviar — mesmo painel animado, com cabeçalho, sem a coluna Ação
+    (os botões Inutilizar/Copiar só funcionam dentro do FiscoCont+)."""
     h = HTML.replace('/*DADOS*/', json.dumps(res, ensure_ascii=False).replace('</', '<\\/')).replace('/*SIT*/', json.dumps(SIT, ensure_ascii=False))
+    if exportar:
+        from datetime import datetime
+        lg = f'<img src="{logo}" alt="" style="height:44px;background:#fff;border-radius:10px;padding:4px 7px">' if logo else ''
+        cab = ('<div class="cab">' + lg + '<div><small>INUTILIZADAS × DOMÍNIO</small><h1>Conferência da numeração faltante</h1>'
+               f'<p>Gerado pelo FiscoCont+ em {datetime.now().strftime("%d/%m/%Y às %H:%M")}</p></div></div>')
+        css = ('<style>.cab{display:flex;gap:16px;align-items:center;background:linear-gradient(120deg,#1b2350,#2c3a78);color:#fff;'
+               'border-radius:14px;padding:16px 20px;margin-bottom:14px;animation:sobe .4s both}.cab small{letter-spacing:.14em;font-weight:700;'
+               'color:#ffb48f;font-size:11px}.cab h1{margin:3px 0 2px;font-size:20px}.cab p{margin:0;color:#c8cdea;font-size:12px}'
+               'th:nth-child(8),td:nth-child(8){display:none}body{max-width:1400px;margin:0 auto}</style>')
+        h = h.replace('</head><body>', css + '</head><body>' + cab, 1)
     with open(caminho, 'w', encoding='utf-8') as fh:
         fh.write(h)
 
@@ -513,6 +525,14 @@ def main_cli(argv):
         res = conferir(dom, portal, idx, info, saidas, feitas)
         if opt('--html'):
             gerar_html(res, opt('--html'))
+        if opt('--html-export'):
+            logo = ''
+            try:                # roda dentro do núcleo fiscal (fiscal_core é o __main__ no .exe)
+                import __main__ as _m
+                logo = _m._logo_uri() if hasattr(_m, '_logo_uri') else __import__('fiscal_core')._logo_uri()
+            except Exception:  # noqa: BLE001 — sem logo, o arquivo sai igual
+                pass
+            gerar_html(res, opt('--html-export'), exportar=True, logo=logo)
         if opt('--xlsx'):
             gerar_xlsx(res, opt('--xlsx'))
         out = {k: v for k, v in res.items() if k != 'faixas'}

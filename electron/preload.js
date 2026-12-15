@@ -327,6 +327,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
     inutPortal: (params) => ipcRenderer.invoke('fiscal:inutPortal', params),
     inutConferir: (params) => ipcRenderer.invoke('fiscal:inutConferir', params),
     inutExportar: () => ipcRenderer.invoke('fiscal:inutExportar'),
+    inutExportarHtml: () => ipcRenderer.invoke('fiscal:inutExportarHtml'),
     inutEnviar: (o) => ipcRenderer.invoke('fiscal:inutEnviar', o),
     dashboard: (spedPath) => ipcRenderer.invoke('fiscal:dashboard', spedPath),
     pickSpedsLote: (pasta) => ipcRenderer.invoke('fiscal:pickSpedsLote', { pasta: !!pasta }),

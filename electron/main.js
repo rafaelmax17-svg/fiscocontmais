@@ -3875,6 +3875,22 @@ ipcMain.handle('fiscal:inutEnviar', (_evt, o) => _inutEnvMod(async () => {
   try { fs.writeFileSync(_inutLogPath(), JSON.stringify(log, null, 1)); } catch (_) {}
   return { protocolo: r.protocolo, data: dataBr, arquivo, pastaCliente: !!cli };
 }));
+// Salvar em HTML: o mesmo painel animado (anel, barras e tabela com filtros), com cabeçalho e sem a coluna Ação
+ipcMain.handle('fiscal:inutExportarHtml', async () => {
+  if (!_inutUltimo) return { error: 'Faça a conferência primeiro.' };
+  const base = `Inutilizadas-Dominio-${String(_inutUltimo.nome || '').replace(/[^\w-]+/g, '_')}`.replace(/_+$/, '');
+  const r = await dialog.showSaveDialog(mainWindow, { title: 'Salvar em HTML', defaultPath: `${base}.html`, filters: [{ name: 'Página HTML', extensions: ['html'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  try {
+    const jsonOut = path.join(os.tmpdir(), `fc_inuth_${Date.now()}.json`);
+    await runFiscal([..._inutUltimo.args, '--json', jsonOut, '--html-export', r.filePath], jsonOut);
+    const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+    if (res.erro) return { error: res.erro };
+    shell.openPath(r.filePath);
+    return { ok: true, path: r.filePath };
+  } catch (e) { return { error: String(e.message || e) }; }
+});
+
 ipcMain.handle('fiscal:inutExportar', async () => {
   if (!_inutUltimo) return { error: 'Faça a conferência primeiro.' };
   const base = `Inutilizadas-Dominio-${String(_inutUltimo.nome || '').replace(/[^\w-]+/g, '_')}`.replace(/_+$/, '');
