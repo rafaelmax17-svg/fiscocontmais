@@ -586,6 +586,8 @@ function switchView(name) {
   if (name === 'admin-corrigir-efd') { $('#view-admin-corrigir-efd').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'admin-lmc') { $('#view-admin-lmc').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'admin-audam') { $('#view-admin-audam').hidden = false; $('#empty').hidden = true; return; }
+  if (name === 'admin-ncmsus') { $('#view-admin-ncmsus').hidden = false; $('#empty').hidden = true; return; }
+  if (name === 'admin-revsaidas') { $('#view-admin-revsaidas').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'fiscal-atrib') { $('#view-fiscal-atrib').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'fiscal-rtc') { $('#view-fiscal-rtc').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'fiscal-inut') { $('#view-fiscal-inut').hidden = false; $('#empty').hidden = true; return; }
@@ -7078,6 +7080,56 @@ function audSpedInit() {
   $('#btnAsHtml').addEventListener('click', () => exp('html'));
 }
 
+// ---- NCM suspeito no cadastro e Revisão das notas de saída (só Admin, por enquanto)
+function nsuRvsInit() {
+  const adm = window.fiscocont && window.fiscocont.admin;
+  if (!adm || !$('#btnNsuSped')) return;
+  const N = { sped: '' }, R = { paths: [] };
+  $('#btnNsuSped').addEventListener('click', async () => {
+    const r = await adm.ncmsusPick();
+    if (!r || r.canceled || r.error) { if (r && r.error) toast(r.error, true); return; }
+    N.sped = r.path; $('#btnNsuSped').classList.add('ok');
+    const s = $('#nsuSel'); s.hidden = false; s.textContent = r.nome;
+    $('#btnNsuRodar').disabled = false;
+  });
+  $('#btnNsuRodar').addEventListener('click', async () => {
+    overlay(true, 'Lendo o cadastro de produtos…');
+    const off = adm.onNcmsusProgresso((t) => overlay(true, t));
+    const r = await adm.ncmsusAnalisar(N.sped);
+    off(); overlay(false);
+    if (!r || r.error) { toast((r && r.error) || 'Falha na análise.', true); return; }
+    const fr = $('#nsuFrame'); fr.srcdoc = r.html; fr.hidden = false; $('#nsuVazio').hidden = true;
+    $('#btnNsuXlsx').disabled = false;
+    toast(`${r.resumo.suspeitos} produto(s) com NCM suspeito de ${r.resumo.total}.`);
+  });
+  $('#btnNsuXlsx').addEventListener('click', async () => {
+    let dec = {}; try { dec = $('#nsuFrame').contentWindow.__decisoes() || {}; } catch (_) {}
+    const r = await adm.ncmsusExportar(dec);
+    if (!r || r.canceled) return;
+    if (r.error) toast(r.error, true); else toast('Excel salvo.');
+  });
+  const selR = () => { const s = $('#rvsSel'); s.hidden = !R.paths.length; s.textContent = R.paths.length === 1 ? R.paths[0].split(/[\\/]/).pop() : `${R.paths.length} arquivos`; $('#btnRvsRodar').disabled = !R.paths.length; };
+  const pick = async (pasta) => {
+    const r = await adm.revsaiPick(pasta);
+    if (!r || r.canceled || r.error) { if (r && r.error) toast(r.error, true); return; }
+    R.paths = r.paths; selR();
+  };
+  $('#btnRvsArq').addEventListener('click', () => pick(false));
+  $('#btnRvsPasta').addEventListener('click', () => pick(true));
+  $('#btnRvsRodar').addEventListener('click', async () => {
+    overlay(true, 'Revisando as notas de saída…');
+    const r = await adm.revsaiRodar(R.paths);
+    overlay(false);
+    if (!r || r.error) { toast((r && r.error) || 'Falha na revisão.', true); return; }
+    const fr = $('#rvsFrame'); fr.srcdoc = r.html; fr.hidden = false; $('#rvsVazio').hidden = true;
+    $('#btnRvsXlsx').disabled = false; $('#btnRvsHtml').disabled = false;
+    toast(`${r.resumo.notas} nota(s) revisada(s) · ${r.resumo.linhas} apontamento(s).`);
+  });
+  const exp = async (f) => { const r = await adm.revsaiExportar(f); if (!r || r.canceled) return; if (r.error) toast(r.error, true); else toast(f === 'html' ? 'HTML salvo.' : 'Excel salvo.'); };
+  $('#btnRvsXlsx').addEventListener('click', () => exp('xlsx'));
+  $('#btnRvsHtml').addEventListener('click', () => exp('html'));
+}
+
 function audInit() {
   const adm = window.fiscocont && window.fiscocont.admin;
   if (!adm || !$('#btnAudSped')) return;
@@ -7393,6 +7445,7 @@ async function legalConsultar(cnpj, cache) {
 // ------------------------------------------------------------------ ligações
 function initAdminModulos() {
   audInit();
+  nsuRvsInit();
   atribInit();
   audSpedInit();
   rtcInit();

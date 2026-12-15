@@ -176,6 +176,56 @@ exports.explicarFisconforme = onCall({ timeoutSeconds: 120, memory: '256MiB' }, 
   return { texto };
 });
 
+// ------------------------------------------------------------------ NCM suspeito no cadastro (só Admin, por enquanto)
+// Recebe só descrição do produto + NCM (+ descrição oficial do NCM). Nada de nome, CNPJ ou IE: o computador já manda
+// sem isso e aqui ainda tiramos qualquer número longo. Devolve só os itens em que o NCM não combina com a descrição.
+const SISTEMA_NCM = `Você é especialista em classificação fiscal de mercadorias pela NCM (Nomenclatura Comum do Mercosul / TIPI).
+Recebe uma lista de produtos do cadastro de uma empresa brasileira: id, descrição do produto (d), NCM informado (n) e a descrição oficial desse NCM (nd).
+Tarefa: apontar SOMENTE os produtos em que o NCM informado claramente NÃO corresponde ao produto descrito.
+Regras:
+- Não aponte diferenças pequenas ou discutíveis entre subitens parecidos; aponte quando o NCM é de outro produto (ex.: refrigerante com NCM de cerveja, arroz com NCM de trigo, pneu com NCM de rodas).
+- "ncm": o NCM correto com 8 dígitos, só números, quando tiver segurança; se não tiver, deixe "".
+- "conf": "alta" quando a descrição deixa claro qual é o produto e o NCM é de outro produto; "media" quando a descrição é genérica, abreviada demais ou pode ser mais de um produto (ex.: kit, diversos).
+- "motivo": uma frase curta em português simples, para um analista fiscal, dizendo o que é o produto e por que o NCM não combina. Não cite inteligência artificial.
+- Abreviações comuns de supermercado e atacado: REFRIG = refrigerante, CERV = cerveja, T1 = tipo 1, LT = lata, PET = garrafa plástica, CX = caixa, PCT = pacote, UN = unidade.
+Responda SOMENTE com JSON válido, sem texto antes ou depois: {"suspeitos":[{"i":0,"ncm":"","conf":"alta","motivo":""}]}. Lista vazia se todos combinam.`;
+
+exports.ncmSuspeito = onCall({ timeoutSeconds: 180, memory: '256MiB' }, async (req) => {
+  const quem = await quemChamou(req, true);
+  const itens = Array.isArray(req.data?.itens) ? req.data.itens.slice(0, 200) : [];
+  if (!itens.length) return { suspeitos: [] };
+  const limpo = itens.map((x) => ({
+    i: Number(x.i) || 0,
+    d: String(x.d || '').replace(/\d{9,}/g, '').slice(0, 120),
+    n: String(x.n || '').replace(/\D/g, '').slice(0, 8),
+    nd: String(x.nd || '').slice(0, 100),
+  }));
+  const cfg = await db.doc('config/chat_ia').get();
+  const chave = cfg.exists ? cfg.data().anthropic_key : null;
+  if (!chave) throw new HttpsError('failed-precondition', 'Chave ainda não configurada na nuvem (config/chat_ia).');
+  const resp = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 8000, system: SISTEMA_NCM,
+      messages: [{ role: 'user', content: JSON.stringify(limpo) }] }),
+  });
+  if (!resp.ok) {
+    const t = await resp.text().catch(() => '');
+    throw new HttpsError('internal', `Erro na análise dos NCM (${resp.status}): ${t.slice(0, 200)}`);
+  }
+  const data = await resp.json();
+  const texto = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  const j = _jsonDe(texto) || {};
+  const ids = new Set(limpo.map((x) => x.i));
+  const suspeitos = (Array.isArray(j.suspeitos) ? j.suspeitos : []).filter((s) => s && ids.has(Number(s.i))).map((s) => ({
+    i: Number(s.i), ncm: String(s.ncm || '').replace(/\D/g, '').slice(0, 8),
+    conf: s.conf === 'alta' ? 'alta' : 'media', motivo: String(s.motivo || '').slice(0, 300),
+  }));
+  await db.collection('uso_ia').add({ modulo: 'ncm-suspeito', uid: quem.uid, email: quem.email, itens: limpo.length,
+    suspeitos: suspeitos.length, em: FieldValue.serverTimestamp() }).catch(() => {});
+  return { suspeitos };
+});
+
 // ------------------------------------------------------------------ Análise ampla pelo POP (Corretor do SPED Fiscal · só Admin)
 // Recebe os achados já calculados no computador (sem CNPJ e sem nomes de empresa/fornecedor) e o texto do POP guardado
 // em segredos_admin/pop_icms. Devolve explicações, parecer, classificação das bonificações, leitura dos rodapés do

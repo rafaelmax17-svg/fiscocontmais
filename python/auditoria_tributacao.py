@@ -78,7 +78,8 @@ ALIQ_INTERNA = [
     (['0401'], 12.0, 'leite fresco ou pasteurizado (exceto UHT)', 'art. 27, I, "b", 13'),
     (['110220'], 12.0, 'fubá de milho', 'art. 27, I, "b", 14'),
     (['93'], 27.0, 'armas e munições (25% + 2% Fecoep)', 'art. 27, I, "d", 1, e art. 27-A'),
-    (['3303', '3304'], 25.0, 'perfumes e cosméticos', 'art. 27, I, "d", 3'),
+    # perfumes e cosméticos = posições 3303, 3304, 3305 e 3307 da NBM/SH (definição do art. 27; TATE/SEFIN-RO, processo 20242703200010)
+    (['3303', '3304', '3305', '3307'], 25.0, 'perfumes e cosméticos', 'art. 27, I, "d", 3'),
     (['8903'], 27.0, 'embarcações de esporte e recreação (25% + 2% Fecoep)', 'art. 27, I, "d", 5, e art. 27-A'),
     (['360410'], 27.0, 'fogos de artifício (25% + 2% Fecoep)', 'art. 27, I, "d", 9, e art. 27-A'),
     (['2402', '2403'], 39.0, 'cigarros, charutos e fumo (37% + 2% Fecoep)', 'art. 27, I, "g", e art. 27-A'),

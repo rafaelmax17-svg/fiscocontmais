@@ -3906,6 +3906,100 @@ ipcMain.handle('fiscal:inutExportar', async () => {
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
+// ---------------------------------------------------------------- Revisão das notas de saída (só Admin, por enquanto)
+// XMLs de NF-e/NFC-e emitidos pela empresa → as regras da Auditoria do SPED + DIFAL + prévia da Reforma (python/revisao_saidas.py).
+let _rvsUltimo = null;      // { json, nome }
+ipcMain.handle('revsai:pick', (_evt, { pasta } = {}) => _adm(async () => {
+  const r = await dialog.showOpenDialog(mainWindow, pasta
+    ? { title: 'Pasta com os XMLs de saída (procura também nas subpastas e nos .zip)', properties: ['openDirectory'] }
+    : { title: 'XMLs das notas de saída (pode escolher vários ou .zip)', properties: ['openFile', 'multiSelections'], filters: [{ name: 'XML ou ZIP', extensions: ['xml', 'zip'] }] });
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  return { paths: r.filePaths };
+}));
+ipcMain.handle('revsai:rodar', (_evt, { paths } = {}) => _adm(async () => {
+  const lista = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && fs.existsSync(p));
+  if (!lista.length) throw new Error('Escolha os XMLs de saída.');
+  const base = path.join(os.tmpdir(), `fc_rvs_${Date.now()}`);
+  fs.writeFileSync(base + '_lista.json', JSON.stringify(lista));
+  await runFiscal(['revisao-saidas', '--lista', base + '_lista.json', '--json', base + '.json', '--html', base + '.html'], base + '.json');
+  fs.unlink(base + '_lista.json', () => {});
+  const res = JSON.parse(fs.readFileSync(base + '.json', 'utf-8'));
+  if (res.erro) throw new Error(res.erro);
+  const html = fs.readFileSync(base + '.html', 'utf-8'); fs.unlink(base + '.html', () => {});
+  if (_rvsUltimo) fs.unlink(_rvsUltimo.json, () => {});
+  _rvsUltimo = { json: base + '.json', nome: res.nome || res.cnpj || 'empresa' };
+  return { html, resumo: { notas: res.notas, itens: res.itens, linhas: res.linhas.length, nome: res.nome, periodo: res.periodo } };
+}));
+ipcMain.handle('revsai:exportar', (_evt, { formato } = {}) => _adm(async () => {
+  if (!_rvsUltimo) throw new Error('Faça a revisão primeiro.');
+  const xlsx = formato !== 'html';
+  const nome = `Revisao-saidas-${String(_rvsUltimo.nome).replace(/[^\w-]+/g, '_')}`.replace(/_+$/, '');
+  const r = await dialog.showSaveDialog(mainWindow, { title: xlsx ? 'Salvar Excel' : 'Salvar HTML', defaultPath: `${nome}.${xlsx ? 'xlsx' : 'html'}`,
+    filters: [xlsx ? { name: 'Planilha Excel', extensions: ['xlsx'] } : { name: 'Página HTML', extensions: ['html'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  const ok = path.join(os.tmpdir(), `fc_rvsx_${Date.now()}.json`);
+  await runFiscal(['revisao-saidas', '--resultado', _rvsUltimo.json, xlsx ? '--xlsx' : '--html', r.filePath, '--json', ok], ok);
+  fs.unlink(ok, () => {});
+  shell.openPath(r.filePath);
+  return { path: r.filePath };
+}));
+
+// ---------------------------------------------------------------- NCM suspeito no cadastro de produtos (só Admin, por enquanto)
+// 0200 do SPED → (descrição + NCM, em blocos de 150) → função ncmSuspeito na nuvem → NCM sugerido conferido na tabela
+// oficial e efeito na tributação (python/ncm_suspeito.py). Nome, CNPJ e IE não saem do computador.
+let _nsuUltimo = null;      // { res, nome }
+ipcMain.handle('ncmsus:pick', () => _adm(async () => {
+  const r = await dialog.showOpenDialog(mainWindow, { title: 'SPED Fiscal (EFD ICMS/IPI) com o cadastro de produtos (0200)',
+    properties: ['openFile'], filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }] });
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  return { path: r.filePaths[0], nome: path.basename(r.filePaths[0]) };
+}));
+ipcMain.handle('ncmsus:analisar', (evt, { sped } = {}) => _adm(async () => {
+  if (!sped || !fs.existsSync(sped)) throw new Error('Escolha o SPED Fiscal.');
+  const prog = (t) => { try { if (!evt.sender.isDestroyed()) evt.sender.send('ncmsus:progresso', t); } catch (_) {} };
+  const tab = await _ncmTabela();
+  const base = path.join(os.tmpdir(), `fc_nsu_${Date.now()}`);
+  prog('Lendo o cadastro de produtos (0200)…');
+  await runFiscal(['ncm-suspeito', '--fase', 'preparar', '--sped', sped, ...(tab ? ['--tabela', tab] : []), '--json', base + '_prep.json'], base + '_prep.json');
+  const prep = JSON.parse(fs.readFileSync(base + '_prep.json', 'utf-8')); fs.unlink(base + '_prep.json', () => {});
+  if (prep.erro) throw new Error(prep.erro);
+  const env = prep.itens.filter((x) => x.desc && x.desc.length >= 3 && x.ncm && x.ncm.length === 8)
+    .map((x) => ({ i: x.i, d: x.desc, n: x.ncm, nd: (x.ncm_desc || '').slice(0, 100) }));
+  const suspeitos = [];
+  const BL = 150;
+  for (let k = 0; k < env.length; k += BL) {
+    prog(`Analisando os produtos ${k + 1} a ${Math.min(k + BL, env.length)} de ${env.length}…`);
+    let r = null;
+    for (let t = 0; t < 2 && !r; t++) {
+      try { r = await auth.ncmSuspeito(env.slice(k, k + BL)); } catch (e) { if (t === 1) throw new Error(`Análise dos NCM parou no bloco ${k / BL + 1}: ${e.message || e}`); }
+    }
+    suspeitos.push(...((r && r.suspeitos) || []));
+  }
+  prog('Conferindo os NCM sugeridos na tabela oficial…');
+  fs.writeFileSync(base + '_ent.json', JSON.stringify({ prep, suspeitos }));
+  await runFiscal(['ncm-suspeito', '--fase', 'concluir', '--entrada', base + '_ent.json', ...(tab ? ['--tabela', tab] : []),
+    '--json', base + '.json', '--html', base + '.html'], base + '.json');
+  fs.unlink(base + '_ent.json', () => {});
+  const res = JSON.parse(fs.readFileSync(base + '.json', 'utf-8')); fs.unlink(base + '.json', () => {});
+  if (res.erro) throw new Error(res.erro);
+  const html = fs.readFileSync(base + '.html', 'utf-8'); fs.unlink(base + '.html', () => {});
+  _nsuUltimo = { res, nome: (prep.emp && (prep.emp.nome || prep.emp.cnpj)) || 'empresa' };
+  return { html, resumo: { total: res.total, suspeitos: res.linhas.length, por_cat: res.por_cat } };
+}));
+ipcMain.handle('ncmsus:exportar', (_evt, { decisoes } = {}) => _adm(async () => {
+  if (!_nsuUltimo) throw new Error('Faça a análise primeiro.');
+  const nome = `NCM-suspeito-${String(_nsuUltimo.nome).replace(/[^\w-]+/g, '_')}`.replace(/_+$/, '');
+  const r = await dialog.showSaveDialog(mainWindow, { title: 'Salvar Excel', defaultPath: `${nome}.xlsx`, filters: [{ name: 'Planilha Excel', extensions: ['xlsx'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  const ent = path.join(os.tmpdir(), `fc_nsux_${Date.now()}.json`), ok = ent.replace('.json', '_ok.json');
+  const dec = {}; for (const [k, v] of Object.entries(decisoes || {})) if (v === 'ok' || v === 'manter') dec[String(k)] = v;
+  fs.writeFileSync(ent, JSON.stringify({ res: _nsuUltimo.res, decisoes: dec }));
+  await runFiscal(['ncm-suspeito', '--fase', 'xlsx', '--entrada', ent, '--xlsx', r.filePath, '--json', ok], ok);
+  fs.unlink(ent, () => {}); fs.unlink(ok, () => {});
+  shell.openPath(r.filePath);
+  return { path: r.filePath };
+}));
+
 ipcMain.handle('admin:audPick', async () => {
   const bloq = _soAdmin(); if (bloq) return bloq;
   const r = await dialog.showOpenDialog(mainWindow, { title: 'Selecione a EFD ICMS/IPI (SPED Fiscal) do cliente do Amazonas',

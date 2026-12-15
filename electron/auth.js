@@ -296,6 +296,10 @@ async function explicarFisconforme(dados) {
   if (!_sessao) throw new Error('Entre com o seu usuário.');
   return _chamar('explicarFisconforme', dados || {});
 }
+async function ncmSuspeito(itens) {
+  if (!logado()) throw new Error('Entre com o seu usuário (e com internet) para a análise dos NCM.');
+  return _chamar('ncmSuspeito', { itens }, 190000);
+}
 async function chatIA(mensagem, historico) {
   if (!logado()) throw new Error('Entre com o seu usuário (e com internet) para usar o chat.');
   return _chamar('chatIA', { mensagem, historico });
@@ -396,5 +400,5 @@ async function statusLicenca(codigo, status) {
 
 module.exports = {
   ADMIN_INICIAL, conectado, salvoPublico, salvoApagar, limpaOfflineAntigo, login, logout, confereSenha, redefinirSenha, criarAdminInicial, sessao, logado, db, fsMod,
-  listarUsuarios, cadastrarUsuario, novaSenhaProvisoria, alterarUsuario, cancelarConvite, trocarSenha, chatIA, explicarFisconforme, analisePop, listarLicencas, statusLicenca,
+  listarUsuarios, cadastrarUsuario, novaSenhaProvisoria, alterarUsuario, cancelarConvite, trocarSenha, chatIA, ncmSuspeito, explicarFisconforme, analisePop, listarLicencas, statusLicenca,
 };

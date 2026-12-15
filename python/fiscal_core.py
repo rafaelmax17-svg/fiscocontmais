@@ -3531,6 +3531,12 @@ def main(argv):
     if modo == 'inutilizadas':
         import inutilizadas as _inu
         return _inu.main_cli(argv[1:])
+    if modo == 'revisao-saidas':          # Revisão das notas de saída (só Admin)
+        import revisao_saidas as _rvs
+        return _rvs.main_cli(argv[1:])
+    if modo == 'ncm-suspeito':            # NCM suspeito no cadastro de produtos (só Admin)
+        import ncm_suspeito as _nsu
+        return _nsu.main_cli(argv[1:])
     if modo == 'dfe-notas':
         import dfe_notas as _dfn
         return _dfn.main_cli(argv[1:])
