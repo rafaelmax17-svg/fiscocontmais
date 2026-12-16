@@ -1,5 +1,5 @@
 'use strict';
-// Baixas DF-e · NF-e Entradas, NF-e Saídas, NFC-e Saídas e CT-e Entradas — nos mesmos botões da tela "Baixar NFS-e".
+// Baixas DF-e · NF-e Entradas, NF-e Saídas, NFC-e Saídas, NFCom e CT-e Entradas — nos mesmos botões da tela "Baixar NFS-e".
 //   Entradas (todas as empresas): NF-e e CT-e pelo Ambiente Nacional, com o certificado cadastrado; Ciência da Operação
 //   automática só nas notas que vierem como resumo (nota já manifestada vem completa e é só baixada).
 //   Saídas (só empresas de RO): NF-e e NFC-e pelo DFe-Download da SEFIN, reaproveitando o pedido do mês já feito. A página da
@@ -64,7 +64,7 @@
   const tipos = () => [...document.querySelectorAll('#dlTipos .dl-tipo.on')].map((b) => b.dataset.tipo);
   const novos = () => tipos().filter((t) => t !== 'nfse');
   const ent = () => ['nfe-e', 'cte-e'].filter((t) => tipos().includes(t)).map((t) => t.split('-')[0]);
-  const sai = () => ['nfe-s', 'nfce-s'].filter((t) => tipos().includes(t)).map((t) => t.split('-')[0]);
+  const sai = () => ['nfe-s', 'nfce-s', 'nfcom-s'].filter((t) => tipos().includes(t)).map((t) => t.split('-')[0]);
   function meses() {
     const ini = (q('#dlDataInicial').value || '').slice(0, 7), fim = (q('#dlDataFinal').value || '').slice(0, 7) || ini;
     if (!ini) return [];
@@ -109,7 +109,7 @@
         <button class="act inv-export" id="dfeAtualiza">Atualizar</button>
         <button class="act inv-export" id="dfeLog" title="Abre a pasta de dados: dfe_ro_log.txt (passo a passo no site da SEFIN) e dfe_ro_ultima.png">Passo a passo</button></div>
       <div class="dfe-prog" id="dfeProg"></div>
-      <table class="dfe-t" id="dfeTab" hidden><thead><tr><th>Empresa</th><th>UF</th><th>NF-e Entradas</th><th>CT-e Entradas</th><th>NF-e Saídas</th><th>NFC-e Saídas</th></tr></thead><tbody id="dfeBody"></tbody></table>
+      <table class="dfe-t" id="dfeTab" hidden><thead><tr><th>Empresa</th><th>UF</th><th>NF-e Entradas</th><th>CT-e Entradas</th><th>NF-e Saídas</th><th>NFC-e Saídas</th><th>NFCom</th></tr></thead><tbody id="dfeBody"></tbody></table>
       <div class="dfe-pasta" id="dfePasta"></div>`;
     q('#dfeAtualiza').addEventListener('click', atualizar);
     q('#dfeGeraRel').addEventListener('click', async () => {
@@ -185,7 +185,7 @@
   }
   const SAI = { baixado: ['dfe-ok', '✓ baixado'], aguardando: ['dfe-ag', '◷ SEFIN preparando'], solicitado: ['dfe-pr', 'pedido feito'], sem_notas: ['dfe-nr', 'nenhuma nota no período'],
     aguardando_codigo: ['dfe-pr', 'falta digitar o código'], parcial: ['dfe-ag', 'falta parte do arquivo'], cancelado: ['dfe-nr', 'cancelado'], erro: ['dfe-er', 'erro'] };
-  function celSaida(x, uf) {
+  function celSaida(x, uf, tipo) {
     if (uf && uf !== 'RO') return chip('dfe-nr', 'fora de RO: só entradas');
     if (!x) return chip('dfe-nr', 'não buscado');
     if (x.status === 'aguardando_codigo' && /^faltam \d+ parte/.test(x.msg || '')) {   // aviso gravado por versão anterior: parte do arquivo já baixada
@@ -195,7 +195,7 @@
     const [c, t] = SAI[x.status] || ['dfe-nr', x.status || '—'];
     const det = [];
     if (x.status === 'baixado' || (x.status === 'parcial' && x.qtd)) det.push(`${x.qtd || 0} nota(s) · R$ ${brl(x.valor)}${x.canceladas ? ` · ${x.canceladas} cancelada(s)` : ''}`);
-    if (x.entradas && x.entradas.qtd) det.push(`No mesmo arquivo: ${x.entradas.qtd} nota(s) de entrada · R$ ${brl(x.entradas.valor)}, salvas em NF-e Entradas`);
+    if (x.entradas && x.entradas.qtd) det.push(`No mesmo arquivo: ${x.entradas.qtd} nota(s) de entrada · R$ ${brl(x.entradas.valor)}, salvas em ${tipo === 'nfcom' ? 'NFCom Entradas' : 'NF-e Entradas'}`);
     if (x.msg) det.push(x.msg);
     return chip(c, t) + (det.length ? `<small>${det.map(e).join('<br>')}</small>` : '') + pastaBt(x.pasta);
   }
@@ -213,7 +213,7 @@
         : `<span class="dfe-cli sem" title="Não achei a pasta desta empresa em Fiscal - Lucro Presumido, Lucro Real ou Simples Nacional">pasta da empresa não encontrada · salvo em Notas Automáticas</span>`;
       return `<tr><td><b>${e(m.nome)}</b>${m.vencido ? '<small style="color:#b42323">certificado vencido</small>' : ''}${cli}${rel}</td>
         <td><span class="dfe-uf ${m.uf === 'RO' ? 'ro' : ''}">${e(m.uf || '?')}</span></td>
-        <td>${celEntrada(en.nfe, 'nfe')}</td><td>${celEntrada(en.cte, 'cte')}</td><td>${celSaida(sa.nfe, m.uf)}</td><td>${celSaida(sa.nfce, m.uf)}</td></tr>`;
+        <td>${celEntrada(en.nfe, 'nfe')}</td><td>${celEntrada(en.cte, 'cte')}</td><td>${celSaida(sa.nfe, m.uf)}</td><td>${celSaida(sa.nfce, m.uf)}</td><td>${celSaida(sa.nfcom, m.uf, 'nfcom')}</td></tr>`;
     }).join('') || '';
     q('#dfePasta').innerHTML = `Onde salva: na pasta de cada empresa em <b>Fiscal - Lucro Presumido · Lucro Real · Simples Nacional</b> › empresa › <b>Relatórios › AAAA › mês</b>, em zips por tipo (ex.: <b>NFe Entradas 102026 - XML.zip</b> e <b>- PDF.zip</b>) e o Relatório DF-e. Filial com a mesma pasta da matriz: arquivos com <b>- FILIAL 0002</b> no nome.`
       + (X.pasta ? ` Empresa sem pasta encontrada: <b>Notas Automáticas</b> (${e(X.pasta)}) › MM-AAAA › empresa.` : '')
@@ -331,7 +331,8 @@
     if (X.iniciado || !q('#dlTipos')) return;
     X.iniciado = true;
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
-    if (Date.now() > Date.parse(NOVO_ATE)) document.querySelectorAll('.dl-novo').forEach((x) => x.remove());
+    if (Date.now() > Date.parse(NOVO_ATE)) document.querySelectorAll('.dl-novo:not(.dl-novo-nfcom)').forEach((x) => x.remove());
+    if (Date.now() > Date.parse('2026-12-23T23:59:59')) document.querySelectorAll('.dl-novo-nfcom').forEach((x) => x.remove());   // NFCom: 7 dias
     q('#dlTipos').addEventListener('click', (ev) => { const t = ev.target.closest('.dl-tipo'); if (!t) return; t.classList.toggle('on'); ajustaTela(); });
     ['#dlDataInicial', '#dlDataFinal', '#dlSelectEmpresa'].forEach((s) => { const el = q(s); if (el) el.addEventListener('change', () => { X.todas = false; if (!q('#dfeCard').hidden) atualizar(); }); });
     ligarBotoes();

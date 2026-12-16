@@ -1,5 +1,5 @@
 'use strict';
-// Baixas DF-e · SAÍDAS (NF-e e NFC-e) das empresas de RO pelo DFe-Download da SEFIN.
+// Baixas DF-e · SAÍDAS (NF-e, NFC-e e NFCom) das empresas de RO pelo DFe-Download da SEFIN.
 //
 // Para cada empresa, numa janela própria (sessão separada por CNPJ):
 //   1. entra com o e-CNPJ da empresa instalado no Windows (o sistema escolhe o certificado pelo CNPJ, na tela do navegador
@@ -22,12 +22,14 @@ const { app, BrowserWindow, session } = require('electron');
 const BASE = 'https://download.dfe.sefin.ro.gov.br';
 const HOST = 'download.dfe.sefin.ro.gov.br';
 const PARTICAO = (cnpj) => `persist:dfe-ro-${cnpj}`;
-const DOCS = { nfe: 'NFE', nfce: 'NFCE' };
-const NOME = { nfe: 'NF-e', nfce: 'NFC-e' };
+const DOCS = { nfe: 'NFE', nfce: 'NFCE', nfcom: 'NFCOM' };
+const NOME = { nfe: 'NF-e', nfce: 'NFC-e', nfcom: 'NFCom' };
 // operação do pedido. O arquivo de NF-e traz as emitidas e as recebidas (2.4.5): o sistema separa saídas e entradas.
 // Na Nova Solicitação, escolhe a opção que traz as duas quando o site tiver (Ambas/Todas), senão Emitida.
 const OP = { nfe: { escolhe: ['^(AMBAS|TODAS|EMITIDAS? E RECEBIDAS?|ENTRADAS? E SAIDAS?)$', '^EMITIDAS?$'], aceita: /EMITIDA|AMBAS|TODAS/, rot: 'Emitida e recebida' },
-  nfce: { escolhe: ['^EMITIDAS?$'], aceita: /EMITIDA/, rot: 'Emitida' } };
+  nfce: { escolhe: ['^EMITIDAS?$'], aceita: /EMITIDA/, rot: 'Emitida' },
+  // NFCom (modelo 62, serviços de comunicação): como a NF-e — Ambas quando o site tiver; as recebidas vão para NFCom Entradas
+  nfcom: { escolhe: ['^(AMBAS|TODAS|EMITIDAS? E RECEBIDAS?|ENTRADAS? E SAIDAS?)$', '^EMITIDAS?$'], aceita: /EMITIDA|AMBAS|TODAS/, rot: 'Emitida e recebida' } };
 
 let D = null;                 // { userData(), notificar(canal, dados), runFiscal(args, out), pastaBase() }
 let _win = null, _cnpjAtivo = '', _certFaltou = false, _usandoMatriz = false, _rodando = false, _espera = null;
@@ -208,7 +210,7 @@ const JS_LISTA = `(() => { ${JS_BASE}
     const td = [...tr.querySelectorAll('td')];
     if (td.length < 4) return null;
     const v = (k) => k >= 0 && td[k] ? td[k].innerText.replace(/\\s+/g, ' ').trim() : '';
-    return { i, cnpj: v(ic).replace(/\\D/g, ''), data: v(id), doc: norm(v(idoc)).replace(/[^A-Z]/g, ''), estado: norm(v(ies)),
+    return { i, cnpj: v(ic).replace(/\\D/g, ''), data: v(id), doc: norm(v(idoc)).replace(/\\(.*?\\)/g, '').replace(/MODELO.*$/, '').replace(/[^A-Z]/g, ''), estado: norm(v(ies)),
       temDet: [...tr.querySelectorAll('a, button')].some((b) => /DETALHES/.test(norm(b.innerText))) };
   }).filter(Boolean);
   return { ok: true, rows };
@@ -336,7 +338,7 @@ const JS_NOVA = (doc, ini, fim, iniIso, fimIso, ops) => `(() => { ${JS_BASE}
   feito.periodo = !!per;
   const sels = [...document.querySelectorAll('select')].filter(vis);
   const sd = sels.find((s) => [...s.options].some((o) => /^CTE$/.test(norm(o.text).replace(/[^A-Z]/g, ''))));
-  if (sd) { const o = [...sd.options].find((o) => norm(o.text).replace(/[^A-Z]/g, '') === '${doc}');
+  if (sd) { const o = [...sd.options].find((o) => norm(o.text).replace(/\\(.*?\\)/g, '').replace(/MODELO.*$/, '').replace(/[^A-Z]/g, '') === '${doc}');
     if (o) { sd.value = o.value; ['input', 'change'].forEach((t) => sd.dispatchEvent(new Event(t, { bubbles: true }))); feito.doc = o.text; } }
   const reOps = ${JSON.stringify(ops)}.map((r) => new RegExp(r));
   let opRad = null; for (const re of reOps) { opRad = rad.find((r) => re.test(rotulo(r).trim())); if (opRad) break; }

@@ -2002,7 +2002,8 @@ const pastaCliente = require('./pasta_cliente');
 function _dfeTrabalho() { const d = path.join(app.getPath('userData'), 'DF-e trabalho'); fs.mkdirSync(d, { recursive: true }); return d; }
 function _cliDe(e) { try { return pastaCliente.achar({ nome: e.nome || e.razaoSocial, cnpj: e.cnpj }); } catch (_) { return null; } }
 function _dfeBaseDe(e, pasta) { return _cliDe(e) ? _dfeTrabalho() : pasta; }
-const ROT_ZIP = { 'NF-e Entradas': 'NFe Entradas', 'NF-e Saídas': 'NFe Saidas', 'NFC-e Saídas': 'NFC-e Saidas', 'CT-e Entradas': 'CT-e Entradas', 'NFS-e': 'NFS-e' };
+const ROT_ZIP = { 'NF-e Entradas': 'NFe Entradas', 'NF-e Saídas': 'NFe Saidas', 'NFC-e Saídas': 'NFC-e Saidas', 'CT-e Entradas': 'CT-e Entradas', 'NFS-e': 'NFS-e',
+  'NFCom Saídas': 'NFCom Saidas', 'NFCom Entradas': 'NFCom Entradas' };
 // matriz e filial com a mesma razão social caem na MESMA pasta do cliente: os arquivos da filial levam " - FILIAL 0002"
 // no nome (a matriz fica como sempre). Zips de antes, que podem ter as duas misturadas, são filtrados pelo CNPJ.
 const _sufFilial = (cnpj) => { const c = String(cnpj || '').replace(/\D/g, ''); return c.length === 14 && c.slice(8, 12) !== '0001' ? ` - FILIAL ${c.slice(8, 12)}` : ''; };

@@ -365,7 +365,8 @@ def extrair_saidas(zip_path, base, empresa, cnpj, tipo, competencia=''):
     # O arquivo de NF-e do DFe-Download traz as notas EMITIDAS e as RECEBIDAS pela empresa (2.4.5): emitente = empresa vai
     # para NF-e Saídas; destinatário = empresa vai para NF-e Entradas, com o mesmo nome de arquivo das entradas do Ambiente
     # Nacional (<chave>-procNFe.xml), sem duplicar. É a segunda opção quando o Ambiente Nacional manda aguardar 1 hora.
-    sub = 'NFC-e Saídas' if tipo == 'nfce' else 'NF-e Saídas'
+    # NFCom (modelo 62): emitidas pela empresa → NFCom Saídas; recebidas (conta de telefone/internet) → NFCom Entradas
+    sub = {'nfce': 'NFC-e Saídas', 'nfcom': 'NFCom Saídas'}.get(tipo, 'NF-e Saídas')
     ent = {}
     cnpj = re.sub(r'\D', '', cnpj or '')
     caminhos = zip_path if isinstance(zip_path, (list, tuple)) else [zip_path]
@@ -378,7 +379,29 @@ def extrair_saidas(zip_path, base, empresa, cnpj, tipo, competencia=''):
         txt = conteudo.decode('utf-8', 'replace')
         txt = re.sub(r'^﻿', '', txt)
         corpo = re.sub(r'^\s*<\?xml[^>]*\?>', '', txt).strip()
-        if re.search(r'<(?:\w+:)?(nfeProc|NFe)\b', corpo):
+        if re.search(r'<(?:\w+:)?(nfcomProc|NFCom)\b', corpo):
+            ch = re.search(r'Id="NFCom(\d{44})"', corpo)
+            ch = ch.group(1) if ch else ''
+            emit = (mf._blocos(corpo, 'emit') or [''])[0]
+            dest = (mf._blocos(corpo, 'dest') or [''])[0]
+            dh = mf._txt(corpo, 'dhEmi')
+            if cnpj and _cnpj_de(emit) != cnpj:
+                if ch and _cnpj_de(dest) == cnpj:                     # NFCom recebida pela empresa: entrada
+                    cam = nc.grava_nota(os.path.join(_pasta(base, dh, empresa, 'NFCom Entradas'), f'{ch}-procNFCom.xml'),
+                                        '<?xml version="1.0" encoding="UTF-8"?>' + corpo)
+                    ent[ch] = {'chave': ch, 'dh': dh, 'valor': _num(mf._txt(corpo, 'vNF')), 'xml': cam}
+                else:
+                    outras_emp += 1
+                continue
+            cam = nc.grava_nota(os.path.join(_pasta(base, dh, empresa, 'NFCom Saídas'), f'{ch or os.path.splitext(os.path.basename(nome))[0]}-nfcom.xml'),
+                                '<?xml version="1.0" encoding="UTF-8"?>' + corpo)
+            notas[ch or cam] = {'chave': ch, 'dh': dh, 'valor': _num(mf._txt(corpo, 'vNF')), 'mod': '62', 'xml': cam}
+        elif re.search(r'<(?:\w+:)?(procEventoNFCom|eventoNFCom)\b', corpo):
+            ch = mf._txt(corpo, 'chNFCom')
+            if mf._txt(corpo, 'tpEvento') == '110111':
+                canc.add(ch)
+            eventos.append((ch, corpo))
+        elif re.search(r'<(?:\w+:)?(nfeProc|NFe)\b', corpo):
             ch = re.search(r'Id="NFe(\d{44})"', corpo)
             ch = ch.group(1) if ch else ''
             emit = (mf._blocos(corpo, 'emit') or [''])[0]
