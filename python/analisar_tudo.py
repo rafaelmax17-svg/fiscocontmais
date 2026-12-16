@@ -1057,6 +1057,10 @@ def main_cli(argv):
                 esc = json.load(fh)
             final, enc, res = aplicar(sped, opt('--xmls'), esc, perm)
             if final is not None and res.get('ok'):
+                final, nj = fc.junta_c195_duplicados(final)     # trava final: nunca grava C195 repetido na mesma nota
+                if nj:
+                    ls, q, fv = dr.dividir(final)
+                    final = q.join(fc._recalcula_fechamentos_bloco(fc._recalcula_bloco9_global(ls))) + (q if fv else '')
                 _P('Gravando o arquivo corrigido')
                 fc._grava_sped(opt('--saida'), final, enc)
         else:

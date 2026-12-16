@@ -857,9 +857,10 @@ def monta_arquivo(linhas, remover, insercoes, novos_0460, novas_e111, novas_e116
             saida.extend(novas_e111)
         if i == pos_e116 and novas_e116:
             saida.extend(novas_e116)
+    from fiscal_core import ajusta_campos_c197, junta_c195_duplicados
+    saida = junta_c195_duplicados('\n'.join(saida))[0].split('\n')     # C195 com o mesmo COD_OBS na nota: um só
     saida = _recalcula_bloco9_global(saida)
     saida = _recalcula_fechamentos_bloco(saida)
-    from fiscal_core import ajusta_campos_c197
     novo, _ = ajusta_campos_c197(quebra.join(saida) + (quebra if final_vazio else ''))
     return novo
 

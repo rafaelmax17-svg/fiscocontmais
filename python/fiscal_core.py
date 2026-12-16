@@ -3117,6 +3117,49 @@ def _grava_sped(path, texto, enc):
 _C197_CAMPOS = 8   # leiaute do C197/D197 (Guia Prático): REG, COD_AJ, DESCR_COMPL_AJ, COD_ITEM, VL_BC_ICMS, ALIQ_ICMS, VL_ICMS, VL_OUTROS
 
 
+def junta_c195_duplicados(texto):
+    """C195/D195 repetido com o mesmo COD_OBS na mesma nota -> um só (PVA: "Duplicidade de ocorrência da chave COD_OBS").
+    Acontecia quando a nota já tinha a observação (ex.: "|C195|1|CRÉDITO SIMPLES NACIONAL|", vinda do Domínio, sem o ajuste)
+    e a correção incluía o crédito com outro "|C195|1||" + C197. Fica o primeiro C195 (com o texto, se algum tiver) e os
+    C197/D197 de todos passam para baixo dele, na ordem em que estavam. Devolve (texto, quantidade de C195/D195 retirados)."""
+    q = '\r\n' if '\r\n' in texto else '\n'
+    linhas = texto.split(q)
+    saida, n, i = [], 0, 0
+    while i < len(linhas):
+        r = linhas[i][1:5] if linhas[i][:1] == '|' else ''
+        if r not in ('C195', 'D195'):
+            saida.append(linhas[i])
+            i += 1
+            continue
+        filho = r[0] + '197'
+        corrida = []                                  # sequência contínua de C195/C197 (ou D195/D197) da mesma nota
+        while i < len(linhas) and linhas[i][1:5] in (r, filho) and linhas[i][:1] == '|':
+            corrida.append(linhas[i])
+            i += 1
+        grupos, ordem = {}, []                        # COD_OBS -> [linha C195, [filhos]]
+        atual = None
+        for l in corrida:
+            c = l.split('|')
+            if c[1] == r:
+                k = c[2] if len(c) > 2 else ''
+                if k in grupos:
+                    n += 1
+                    if len(c) > 3 and c[3].strip() and not (len(grupos[k][0].split('|')) > 3 and grupos[k][0].split('|')[3].strip()):
+                        grupos[k][0] = l                # fica o C195 que tem o texto complementar
+                else:
+                    grupos[k] = [l, []]
+                    ordem.append(k)
+                atual = k
+            elif atual is None:
+                saida.append(l)                       # C197 sem C195 antes: fica como estava
+            else:
+                grupos[atual][1].append(l)
+        for k in ordem:
+            saida.append(grupos[k][0])
+            saida.extend(grupos[k][1])
+    return (q.join(saida), n) if n else (texto, 0)
+
+
 def ajusta_campos_c197(texto):
     """C197/D197 com campos a mais (vazios ou zero) no fim -> deixa só os 8 do leiaute. Devolve (texto, quantidade)."""
     q = '\r\n' if '\r\n' in texto else '\n'
