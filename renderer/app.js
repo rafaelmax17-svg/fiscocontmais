@@ -586,6 +586,7 @@ function switchView(name) {
   if (name === 'admin-corrigir-efd') { $('#view-admin-corrigir-efd').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'admin-lmc') { $('#view-admin-lmc').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'admin-audam') { $('#view-admin-audam').hidden = false; $('#empty').hidden = true; return; }
+  if (name === 'admin-plan') { $('#view-admin-plan').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'admin-ncmsus') { $('#view-admin-ncmsus').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'admin-revsaidas') { $('#view-admin-revsaidas').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'fiscal-atrib') { $('#view-fiscal-atrib').hidden = false; $('#empty').hidden = true; return; }
@@ -7080,6 +7081,70 @@ function audSpedInit() {
   $('#btnAsHtml').addEventListener('click', () => exp('html'));
 }
 
+// ---- Planejamento Tributário · hoje × Reforma (só Admin)
+function plaInit() {
+  const adm = window.fiscocont && window.fiscocont.admin;
+  if (!adm || !$('#btnPlaArq') || !adm.planPick) return;
+  const P = { paths: [], tec: '', cli: '', vista: 'tec', recsEdit: false, recsPadrao: [] };
+  const num = (s) => { const v = parseFloat(String(s || '').replace(/\./g, '').replace(',', '.')); return isNaN(v) ? 0 : v; };
+  const pct = (s) => { const v = parseFloat(String(s || '').replace(',', '.')); return isNaN(v) ? 0 : v; };
+  const par = () => ({ regime: $('#plaRegime').value, atividade: $('#plaAtiv').value, ibs: pct($('#plaIbs').value) || 17.5,
+    pct_simples: pct($('#plaSn').value), outras_desp: num($('#plaOutras').value), lc224: $('#plaLc224').checked,
+    recs: P.recsEdit ? $('#plaRecs').value.split('\n').map((x) => x.trim()).filter(Boolean) : null });
+  const mostra = () => { const fr = $('#plaFrame'); fr.srcdoc = P.vista === 'cli' ? P.cli : P.tec; fr.hidden = false; $('#plaVazio').hidden = true; };
+  const calc = async (silencioso) => {
+    if (!silencioso) overlay(true, 'Calculando os cenários…');
+    const r = await adm.planCalcular(par());
+    overlay(false);
+    if (!r || r.error) { toast((r && r.error) || 'Falha no cálculo.', true); return; }
+    P.tec = r.tec; P.cli = r.cli; P.recsPadrao = r.recs || [];
+    if (!P.recsEdit) $('#plaRecs').value = P.recsPadrao.join('\n');
+    if ($('#plaRegime').value === 'auto' && r.resumo && r.resumo.regime_auto) $('#plaRegime').title = 'Detectado: ' + r.resumo.regime_auto;
+    $('#plaPar').hidden = false;
+    ['#btnPlaTec', '#btnPlaCliHtml', '#btnPlaCliPdf'].forEach((s) => { $(s).disabled = false; });
+    mostra();
+  };
+  $('#btnPlaArq').addEventListener('click', async () => {
+    const r = await adm.planPick();
+    if (!r || r.canceled || r.error) { if (r && r.error) toast(r.error, true); return; }
+    P.paths = r.paths; $('#btnPlaArq').classList.add('ok');
+    const s = $('#plaSel'); s.hidden = false; s.textContent = P.paths.length === 1 ? P.paths[0].split(/[\\/]/).pop() : `${P.paths.length} arquivos`;
+    $('#btnPlaRodar').disabled = false;
+  });
+  $('#btnPlaRodar').addEventListener('click', async () => {
+    overlay(true, 'Lendo os arquivos da empresa…');
+    const r = await adm.planLer(P.paths);
+    if (!r || r.error) { overlay(false); toast((r && r.error) || 'Falha na leitura.', true); return; }
+    const q = r.qtd || {};
+    const lidos = [['fiscal', 'SPED Fiscal'], ['efdc', 'EFD-Contribuições'], ['ecd', 'ECD'], ['ecf', 'ECF'], ['simples', 'extrato(s) do Simples']]
+      .filter(([k]) => q[k]).map(([k, t]) => `${q[k]} ${t}`).join(' · ');
+    $('#plaSel').textContent = lidos || 'nenhum arquivo reconhecido';
+    P.recsEdit = false;
+    await calc(false);
+    if (lidos) toast(`Lidos: ${lidos}.`);
+  });
+  let tmr = null;
+  ['#plaRegime', '#plaAtiv', '#plaLc224'].forEach((s) => $(s).addEventListener('change', () => calc(false)));
+  ['#plaIbs', '#plaSn', '#plaOutras'].forEach((s) => $(s).addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(() => calc(true), 700); }));
+  $('#plaRecs').addEventListener('input', () => { P.recsEdit = true; });
+  $('#btnPlaRecalc').addEventListener('click', () => calc(false));
+  $('#btnPlaRecsPadrao').addEventListener('click', () => { P.recsEdit = false; $('#plaRecs').value = P.recsPadrao.join('\n'); calc(false); });
+  document.querySelectorAll('#plaPar .pla-vista button').forEach((b) => b.addEventListener('click', () => {
+    P.vista = b.dataset.v; document.querySelectorAll('#plaPar .pla-vista button').forEach((x) => x.classList.toggle('on', x === b));
+    if (P.vista === 'cli' && P.recsEdit) calc(false); else mostra();
+  }));
+  const exp = async (f) => {
+    overlay(true, f === 'cliente-pdf' ? 'Gerando o PDF…' : 'Gerando o arquivo…');
+    const r = await adm.planExportar(f, par());
+    overlay(false);
+    if (!r || r.canceled) return;
+    if (r.error) toast(r.error, true); else toast(f === 'cliente-pdf' ? 'PDF salvo.' : 'HTML salvo.');
+  };
+  $('#btnPlaTec').addEventListener('click', () => exp('tecnico-html'));
+  $('#btnPlaCliHtml').addEventListener('click', () => exp('cliente-html'));
+  $('#btnPlaCliPdf').addEventListener('click', () => exp('cliente-pdf'));
+}
+
 // ---- NCM suspeito no cadastro e Revisão das notas de saída (só Admin, por enquanto)
 function nsuRvsInit() {
   const adm = window.fiscocont && window.fiscocont.admin;
@@ -7446,6 +7511,7 @@ async function legalConsultar(cnpj, cache) {
 function initAdminModulos() {
   audInit();
   nsuRvsInit();
+  plaInit();
   atribInit();
   audSpedInit();
   rtcInit();

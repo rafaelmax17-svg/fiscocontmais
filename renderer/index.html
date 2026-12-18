@@ -408,6 +408,10 @@
         <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M15 8.6c-.6-.9-1.7-1.4-3-1.4-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.6 0 1.3-1.3 2.3-3 2.3-1.4 0-2.6-.6-3.2-1.6M12 5.6v1.6M12 16.3v2.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <span>Recuperação Tributária</span>
       </button>
+      <button class="nav-item nav-item-adm" data-group="admin-only" data-view="admin-plan">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M4 19V5m0 14h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M7 15l4-5 3 3 5-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19" cy="6" r="1.6" fill="currentColor"/></svg>
+        <span>Planejamento Tributário</span>
+      </button>
       <button class="nav-item nav-item-adm" data-group="admin-only" data-view="admin-ncmsus">
         <svg viewBox="0 0 24 24" class="ic"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4.5 4.5M8.5 11h5M11 8.5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <span>NCM suspeito (cadastro)</span>
@@ -1633,6 +1637,42 @@
           Guia Prático da EFD) e, para cada ocorrência, <b>o que a norma exige × o que o arquivo traz</b>. Tudo é hipótese para o contador conferir.</p>
         </div>
         <div id="audPainel"></div>
+      </div>
+
+      <!-- Admin: Planejamento Tributário · hoje × Reforma (SPED Fiscal, EFD-Contribuições, ECD, ECF, extrato do Simples) -->
+      <div class="view adm-view" id="view-admin-plan" hidden>
+        <div class="fiscal-bar adm-bar">
+          <button class="act inv-export adm-btn" id="btnPlaArq">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0l-4 4m4-4l4 4M6 19h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Arquivos da empresa
+          </button>
+          <span class="adm-sel" id="plaSel" hidden></span>
+          <span class="fiscal-spacer"></span>
+          <button class="act inv-export" id="btnPlaTec" disabled>Relatório técnico (HTML)</button>
+          <button class="act inv-export" id="btnPlaCliHtml" disabled>Apresentação (HTML)</button>
+          <button class="act inv-export" id="btnPlaCliPdf" disabled>Apresentação (PDF)</button>
+          <button class="act adm-go" id="btnPlaRodar" disabled>Analisar</button>
+        </div>
+        <div class="pla-par" id="plaPar" hidden>
+          <label>Regime atual<select class="adm-input" id="plaRegime"><option value="auto">Detectar nos arquivos</option><option value="presumido">Lucro Presumido</option><option value="real">Lucro Real</option><option value="simples">Simples Nacional</option></select></label>
+          <label>Atividade (presunção)<select class="adm-input" id="plaAtiv"><option value="comercio">Comércio / indústria · 8% e 12%</option><option value="servicos">Serviços · 32% e 32%</option><option value="transporte">Transporte de cargas · 8% e 12%</option><option value="transp_pass">Transporte de passageiros · 16% e 12%</option><option value="combustiveis">Revenda de combustíveis · 1,6% e 12%</option></select></label>
+          <label>IBS estimado para 2033 (%)<input class="adm-input" id="plaIbs" value="17,5" title="A alíquota do IBS ainda não foi fixada: ajuste conforme a estimativa que quiser usar"></label>
+          <label>Compras de fornecedores do Simples (%)<input class="adm-input" id="plaSn" value="0" title="Parte das compras sem crédito de IBS/CBS (conservador)"></label>
+          <label>Outras despesas com crédito (R$/ano)<input class="adm-input" id="plaOutras" value="0" title="Aluguel, serviços e outras despesas que passam a gerar crédito de IBS/CBS"></label>
+          <label class="pla-ck"><input type="checkbox" id="plaLc224" checked> Acréscimo de 10% na presunção (LC 224/2025)</label>
+          <label class="pla-recs">Nossas recomendações (aparecem na apresentação do cliente · uma por linha)<textarea class="adm-input" id="plaRecs" rows="5"></textarea></label>
+          <div class="pla-acts"><div class="pla-vista"><button type="button" class="on" data-v="tec">Relatório técnico</button><button type="button" data-v="cli">Apresentação do cliente</button></div>
+            <button class="act inv-export" id="btnPlaRecalc">Atualizar</button><button class="act inv-export" id="btnPlaRecsPadrao" title="Volta às recomendações calculadas pelo sistema">Recomendações padrão</button></div>
+        </div>
+        <div class="fiscal-empty adm-empty" id="plaVazio">
+          <svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h16" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7 15l4-5 3 3 5-7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+          <h2>Planejamento Tributário · hoje × Reforma</h2>
+          <p>Escolha os arquivos da empresa, todos de uma vez: <b>SPED Fiscal</b> e <b>EFD-Contribuições</b> dos últimos 12 meses, <b>ECD</b> ou <b>ECF</b>
+          (para o Lucro Real) e, no Simples, os <b>extratos do PGDAS-D</b> em PDF. O sistema mostra a carga sobre o consumo hoje e ano a ano até 2033,
+          os benefícios de ICMS e PIS/COFINS (aproveitados ou não), o enquadramento dos produtos no IBS/CBS e o Lucro Presumido × Lucro Real.
+          Gera o relatório técnico e a apresentação para o cliente (HTML animado ou PDF). Nada sai do computador.</p>
+        </div>
+        <iframe id="plaFrame" class="fiscal-frame" hidden></iframe>
       </div>
 
       <!-- Admin: NCM suspeito no cadastro de produtos (0200 do SPED) -->

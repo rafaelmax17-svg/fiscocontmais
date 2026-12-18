@@ -4001,6 +4001,73 @@ ipcMain.handle('ncmsus:exportar', (_evt, { decisoes } = {}) => _adm(async () => 
   return { path: r.filePath };
 }));
 
+// ---------------------------------------------------------------- Planejamento Tributário · hoje × Reforma (só Admin)
+// python/planejamento.py: fase "ler" (arquivos → dados) e fase "calcular" (dados + parâmetros → relatório técnico e
+// apresentação do cliente). Nada sai do computador.
+let _plaDados = null;       // { json, nome }
+ipcMain.handle('plan:pick', () => _adm(async () => {
+  const r = await dialog.showOpenDialog(mainWindow, { title: 'Arquivos da empresa: SPED Fiscal, EFD-Contribuições, ECD, ECF (.txt) e extratos do Simples (.pdf)',
+    properties: ['openFile', 'multiSelections'], filters: [{ name: 'SPED / extratos', extensions: ['txt', 'pdf'] }] });
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  return { paths: r.filePaths };
+}));
+ipcMain.handle('plan:ler', (_evt, { paths } = {}) => _adm(async () => {
+  const lista = (paths || []).filter((p) => p && fs.existsSync(p));
+  if (!lista.length) throw new Error('Escolha os arquivos da empresa.');
+  const base = path.join(os.tmpdir(), `fc_pla_${Date.now()}`);
+  fs.writeFileSync(base + '_lista.json', JSON.stringify(lista));
+  await runFiscal(['planejamento', '--fase', 'ler', '--lista', base + '_lista.json', '--json', base + '_dados.json'], base + '_dados.json');
+  fs.unlink(base + '_lista.json', () => {});
+  const d = JSON.parse(fs.readFileSync(base + '_dados.json', 'utf-8'));
+  if (d.erro) throw new Error(d.erro);
+  if (_plaDados) fs.unlink(_plaDados.json, () => {});
+  _plaDados = { json: base + '_dados.json' };
+  const qtd = {}; for (const k of ['fiscal', 'efdc', 'ecd', 'ecf', 'simples']) qtd[k] = (d[k] || []).length;
+  return { qtd, avisos: d.avisos || [] };
+}));
+async function _plaCalc(par, imprimir) {
+  if (!_plaDados || !fs.existsSync(_plaDados.json)) throw new Error('Leia os arquivos primeiro.');
+  const base = path.join(os.tmpdir(), `fc_plac_${Date.now()}`);
+  fs.writeFileSync(base + '_par.json', JSON.stringify(par || {}));
+  await runFiscal(['planejamento', '--fase', 'calcular', '--dados', _plaDados.json, '--param', base + '_par.json', '--json', base + '.json',
+    '--html', base + '_tec.html', '--cliente', base + '_cli.html', ...(imprimir ? ['--imprimir'] : [])], base + '.json');
+  const res = JSON.parse(fs.readFileSync(base + '.json', 'utf-8'));
+  const out = { res, tec: fs.existsSync(base + '_tec.html') ? fs.readFileSync(base + '_tec.html', 'utf-8') : '',
+    cli: fs.existsSync(base + '_cli.html') ? fs.readFileSync(base + '_cli.html', 'utf-8') : '' };
+  for (const s of ['_par.json', '.json', '_tec.html', '_cli.html']) fs.unlink(base + s, () => {});
+  if (res.erro) throw new Error(res.erro);
+  return out;
+}
+ipcMain.handle('plan:calcular', (_evt, { par } = {}) => _adm(async () => {
+  const o = await _plaCalc(par, false);
+  return { tec: o.tec, cli: o.cli, resumo: o.res.resumo, recs: o.res.recs_sugeridas };
+}));
+ipcMain.handle('plan:exportar', (_evt, { formato, par } = {}) => _adm(async () => {
+  const pdf = formato === 'cliente-pdf';
+  const o = await _plaCalc(par, pdf);
+  const emp = ((o.res.resumo || {}).empresa || {}).nome || 'empresa';
+  const nome = `${formato === 'tecnico-html' ? 'Planejamento-tecnico' : 'Planejamento-Tributario'}-${String(emp).replace(/[^\w-]+/g, '_')}`.replace(/_+$/, '').slice(0, 90);
+  const r = await dialog.showSaveDialog(mainWindow, { title: pdf ? 'Salvar PDF' : 'Salvar HTML', defaultPath: `${nome}.${pdf ? 'pdf' : 'html'}`,
+    filters: [pdf ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Página HTML', extensions: ['html'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  if (!pdf) {
+    fs.writeFileSync(r.filePath, formato === 'tecnico-html' ? o.tec : o.cli, 'utf-8');
+  } else {
+    const tmp = path.join(os.tmpdir(), `fc_plapdf_${Date.now()}.html`);
+    fs.writeFileSync(tmp, o.cli, 'utf-8');
+    const w = new BrowserWindow({ show: false, width: 1600, height: 900, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
+    try {
+      await w.loadFile(tmp);
+      // 1600 × 900 px = 16,667 × 9,375 polegadas (16:9), sem margem
+      const buf = await w.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: { width: 16.667, height: 9.375 },
+        margins: { marginType: 'custom', top: 0, bottom: 0, left: 0, right: 0 } });
+      fs.writeFileSync(r.filePath, buf);
+    } finally { try { w.destroy(); } catch (_) {} fs.unlink(tmp, () => {}); }
+  }
+  shell.openPath(r.filePath);
+  return { path: r.filePath };
+}));
+
 ipcMain.handle('admin:audPick', async () => {
   const bloq = _soAdmin(); if (bloq) return bloq;
   const r = await dialog.showOpenDialog(mainWindow, { title: 'Selecione a EFD ICMS/IPI (SPED Fiscal) do cliente do Amazonas',

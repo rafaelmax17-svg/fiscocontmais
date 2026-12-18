@@ -3577,6 +3577,9 @@ def main(argv):
     if modo == 'revisao-saidas':          # Revisão das notas de saída (só Admin)
         import revisao_saidas as _rvs
         return _rvs.main_cli(argv[1:])
+    if modo == 'planejamento':            # Planejamento Tributário · hoje × Reforma (só Admin)
+        import planejamento as _pla
+        return _pla.main_cli(argv[1:])
     if modo == 'ncm-suspeito':            # NCM suspeito no cadastro de produtos (só Admin)
         import ncm_suspeito as _nsu
         return _nsu.main_cli(argv[1:])
