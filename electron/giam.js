@@ -12,6 +12,7 @@
 //            - Simples Nacional na competência (pasta "Fiscal - Simples Nacional" ou cadastro da Receita) → fora da conferência;
 //            - CNPJ baixado/inapto/suspenso antes da competência (cadastro da Receita) → fora da conferência;
 //            - nenhuma GIAM/SPED nos últimos 12 meses → "Sem entregas" (inscrição provavelmente baixada), fora da conferência;
+//            - produtor rural (inscrição de CPF) → "Produtor rural", fora da conferência (2.5.54, pedido do Rafael);
 //            - entregava e não entregou esta competência → "Não processado" (alarme).
 //   4. resultado na nuvem (giam/<AAAA-MM>_<IE>), visto pela equipe na tela "Recibos GIAM/SPED".
 // Roda sozinho 1x por dia (todos os dias) às 08:00 (agenda_sefin, num só computador com o e-CPF do contador) ou no botão.
@@ -93,7 +94,7 @@ const JS_ESTADO = `(() => { ${JS_BASE}
   const s = selIE();
   const form = s && /PER[IÍ]ODO\\s+INICIAL/i.test(t);
   const bt2via = [...document.querySelectorAll('a, button, input[type=button], input[type=submit]')].filter(vis).find((b) => /2\\s*[ªaº°]?\\.?\\s*via\\s+recibo/i.test(b.innerText || b.value || ''));
-  if (form) return { form: true, ies: [...s.options].map((o) => ({ v: o.value, t: limpa(o.textContent) })).filter((o) => /^\\d{8,14}\\s*-/.test(o.t)) };
+  if (form) return { form: true, ies: [...s.options].map((o) => ({ v: o.value, t: limpa(o.textContent) })).filter((o) => /^\\d{8,14}\\s*-/.test(o.t) && /[1-9]/.test(o.t.split('-')[0])) };
   if (bt2via || /ENVIO DE ARQUIVOS DE GIAM/i.test(t)) return { envio: true, bt2via: !!bt2via };
   return null; })()`;
 const JS_CLICA_2VIA = `(() => { ${JS_BASE}
@@ -140,8 +141,18 @@ const jsImprimir = (i) => `(() => { ${JS_BASE}
   if (!b) return { erro: 'o botão Imprimir Recibo não apareceu' };
   b.click(); return { ok: true, href: b.href || '' }; })()`;
 
-const JS_EMPS_FISC = `(() => [...document.querySelectorAll('#busca_contribuinte option')].map((o) => ({ cnpj: (o.value || '').replace(/\\D/g, ''), t: (o.textContent || '').replace(/\\s+/g, ' ').trim() })).filter((x) => x.cnpj.length === 14))()`;
-let _empsPortal = [];
+// empresas com CNPJ e, à parte, só as IEs ligadas a CPF (produtor rural) — o CPF não é guardado
+const JS_EMPS_FISC = `(() => [...document.querySelectorAll('#busca_contribuinte option')].map((o) => { const d = (o.value || '').replace(/\\D/g, ''); const t = (o.textContent || '').replace(/\\s+/g, ' ').trim();
+  return d.length === 14 ? { cnpj: d, t } : d.length === 11 ? { cpf: true, t } : null; }).filter(Boolean))()`;
+let _empsPortal = [], _iesCpf = new Set();
+// produtor rural: IE ligada a CPF na lista do portal; ou, sem CNPJ em lugar nenhum, nome de pessoa (sem termo de empresa)
+const _TERMO_EMPRESA = /\b(LTDA|LTD|LT|ME|MEI|EPP|EIRELI|SA|S A|SLU|CIA|COM|IND|COMERCI\w*|INDUSTRI\w*|SERVIC\w*|TRANSPORT\w*|DISTRIBUI\w*|ATACAD\w*|SUPERMERCAD\w*|MERCAD\w*|POSTOS?|COOPERATIV\w*|ASSOCIAC\w*|AGRO\w*|REPRESENTAC\w*|HOSPITALAR\w*|FARMACI\w*|DROGARI\w*|CONSTRU\w*|ENGENHARI\w*|EMPREENDIMENT\w*|PARTICIPAC\w*|HOLDING|LOJAS?|IMPORT\w*|EXPORT\w*|NEGOCIOS|MATERIA\w*|PRODUTOS|ALIMENT\w*|COMBUSTIV\w*|DERIVADOS|LATICINI\w*|FRIGORIFIC\w*|MADEIR\w*|CEREALIST\w*|ARMAZE\w*|LOGISTIC\w*|TECNOLOGI\w*|SOLUCOES|GRUPO|EMPRESA\w*|CENTRO|INSTITUTO|SOCIEDADE|REUNIDAS|EVENTOS|VEICULOS|AUTO|PECAS|CONSULTORIA|CONTABI\w*|RESTAURANTE|HOTEL|PANIFICADORA|PADARIA|CONFEC\w*|CALCADOS|MOVEIS|ELETRO\w*|SAUDE|CLINICA|LABORATORIO|EDUCAC\w*|ESCOLA|IGREJA|MINERA\w*|EXTRAC\w*|PISCICULTURA|AVICOLA|PECUARIA\s+LTDA)\b/;
+const _semNome = (nome) => !String(nome || '').replace(/^\d*\s*-\s*/, '').trim();
+function _ehProdutor(ie, nome, cnpj) {
+  if (_iesCpf.has(_so(ie).replace(/^0+/, ''))) return true;
+  if (cnpj || _semNome(nome)) return false;
+  return !_TERMO_EMPRESA.test(_nn(nome));
+}
 
 // ------------------------------------------------------------------ entrada
 async function _entrar() {
@@ -151,7 +162,11 @@ async function _entrar() {
   // logo depois da entrada a janela está no Fisconforme, que lista as empresas do contador com IE e CNPJ
   try {
     const l = await P.js(JS_EMPS_FISC);
-    if (Array.isArray(l) && l.length) { _empsPortal = l; P.log(`GIAM · ${l.length} empresa(s) do contador com CNPJ (lista do portal)`); }
+    if (Array.isArray(l) && l.length) {
+      _empsPortal = l.filter((x) => x.cnpj);
+      _iesCpf = new Set(l.filter((x) => x.cpf).map((x) => { const m = x.t.match(/^(\d+)/); return m ? _so(m[1]).replace(/^0+/, '') : ''; }).filter(Boolean));
+      P.log(`GIAM · ${_empsPortal.length} empresa(s) do contador com CNPJ e ${_iesCpf.size} inscrição(ões) de CPF (lista do portal)`);
+    }
   } catch (_) {}
   await _janela();
   _prog('Abrindo a GIAM no Portal do Contribuinte…');
@@ -299,7 +314,7 @@ async function ler(comp, opc = {}) {
     if (opc.ie) ies = ies.filter((x) => _mesmaIE(x.t.split('-')[0], opc.ie));
     if (!ies.length) throw new Error(opc.ie ? 'Essa inscrição não está na lista da GIAM do contador.' : 'A lista de inscrições da GIAM veio vazia no portal.');
     const cnpjs = await _cnpjs();
-    const cont = { processado: 0, nao_processado: 0, simples: 0, baixada: 0, sem_entregas: 0, erro: 0, retif: 0 };
+    const cont = { processado: 0, nao_processado: 0, simples: 0, baixada: 0, sem_entregas: 0, produtor: 0, erro: 0, retif: 0 };
     for (let i = 0; i < ies.length; i++) {
       const m = ies[i].t.match(/^(\d{8,14})\s*-\s*(.+)$/);
       const ie = m ? m[1] : _so(ies[i].t), nome = m ? m[2].trim() : ies[i].t;
@@ -339,7 +354,8 @@ async function ler(comp, opc = {}) {
           const cnpj = info.cnpj || cnpjs.porNome(nome);
           const rec = await _receita(cnpj, comp);
           let status = 'nao_processado', msg = (res && res.r.msg) || '';
-          if (/simples/i.test(dest.regime) || (rec && rec.simples)) { status = 'simples'; msg = rec && rec.simples ? rec.info : 'pasta do Simples Nacional'; }
+          if (_ehProdutor(ie, nome, cnpj)) { status = 'produtor'; msg = 'produtor rural (inscrição de pessoa física): fora da conferência'; }
+          else if (/simples/i.test(dest.regime) || (rec && rec.simples)) { status = 'simples'; msg = rec && rec.simples ? rec.info : 'pasta do Simples Nacional'; }
           else if (rec && rec.baixada) { status = 'baixada'; msg = rec.info; }
           else if (semNada) { status = 'sem_entregas'; msg = 'nenhuma GIAM/SPED entregue nos últimos 12 meses: inscrição provavelmente baixada ou sem obrigação'; }
           else if (rec && rec.inativa) msg = rec.info;
@@ -370,7 +386,13 @@ async function dados(comp) {
   _exige();
   const { db, f } = _fs();
   const emps = [];
-  (await f.getDocs(f.query(f.collection(db, COL), f.where('comp', '==', comp)))).forEach((d) => emps.push(d.data()));
+  (await f.getDocs(f.query(f.collection(db, COL), f.where('comp', '==', comp)))).forEach((d) => {
+    const x = d.data() || {};
+    if (!/[1-9]/.test(_so(x.ie))) return;                                       // "inscrição" 0000… (opção vazia da lista)
+    // verificações antigas: produtor rural que ficou como "Não processado" passa a aparecer como produtor
+    if (x.status === 'nao_processado' && _ehProdutor(x.ie, x.nome, x.cnpj)) Object.assign(x, { status: 'produtor', msg: 'produtor rural (inscrição de pessoa física): fora da conferência' });
+    emps.push(x);
+  });
   const m = await f.getDoc(f.doc(db, COL, `_meta_${comp}`)).catch(() => null);
   return { comp, emps, meta: m && m.exists() ? m.data() : null, rodando: _lendo };
 }

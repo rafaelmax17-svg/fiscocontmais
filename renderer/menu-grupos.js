@@ -6,6 +6,7 @@
 //   • esconde esses botões e coloca no lugar um botão por GRUPO;
 //   • clicando no grupo, abre a página do grupo com um cartão por módulo liberado; o cartão clica o botão antigo;
 //   • o grupo só aparece se tiver pelo menos um módulo liberado; contador vermelho = soma dos contadores dos módulos.
+//   • selo NOVO: só no cartão do módulo novo; no botão do grupo, só se o grupo for novo (novoAte: 'AAAA-MM-DDT23:59:59').
 // Os cartões SEFIN-RO (Fisconforme, DARE, GIAM) e EFD-Reinf continuam na lateral exatamente como estão (pedido do Rafael).
 // Ícones dos grupos: Microsoft Fluent Emoji 3D (licença MIT, img/menu/LICENSE-fluent-emoji.txt), guardados no programa.
 // Volta ao menu antigo a qualquer momento pelo link "Menu clássico" no rodapé do menu (guardado neste computador).
@@ -102,7 +103,8 @@
         if (membros.length) secOk[g.sec] = true;
         const soma = membros.reduce((s, b) => s + (parseInt(String(cont(b)).replace(/\D/g, ''), 10) || 0), 0);
         const ci = bt.querySelector('.mg-cnt'); ci.hidden = !soma; ci.textContent = soma.toLocaleString('pt-BR');
-        bt.querySelector('.mg-novo').hidden = !!soma || !membros.some((b) => novo(b));
+        // NOVO no grupo só quando o GRUPO é novo (g.novoAte); módulo novo dentro dele leva o selo só no próprio cartão
+        bt.querySelector('.mg-novo').hidden = !!soma || !(g.novoAte && Date.now() <= Date.parse(g.novoAte) && membros.length);
         const ativo = aberto ? aberto === g.id : !!(ativoView && g.views.includes(ativoView.view) && (!hub || hub.hidden));
         bt.classList.toggle('on', ativo);
       });
