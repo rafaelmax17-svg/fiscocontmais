@@ -7088,7 +7088,7 @@ function plaInit() {
   const P = { paths: [], tec: '', cli: '', vista: 'tec', recsEdit: false, recsPadrao: [] };
   const num = (s) => { const v = parseFloat(String(s || '').replace(/\./g, '').replace(',', '.')); return isNaN(v) ? 0 : v; };
   const pct = (s) => { const v = parseFloat(String(s || '').replace(',', '.')); return isNaN(v) ? 0 : v; };
-  const par = () => ({ regime: $('#plaRegime').value, atividade: $('#plaAtiv').value, ibs: pct($('#plaIbs').value) || 17.5,
+  const par = () => ({ regime: $('#plaRegime').value, atividade: $('#plaAtiv').value, base_lucro: $('#plaBase').value, ibs: pct($('#plaIbs').value) || 17.5,
     pct_simples: pct($('#plaSn').value), outras_desp: num($('#plaOutras').value), lc224: $('#plaLc224').checked,
     recs: P.recsEdit ? $('#plaRecs').value.split('\n').map((x) => x.trim()).filter(Boolean) : null });
   const mostra = () => { const fr = $('#plaFrame'); fr.srcdoc = P.vista === 'cli' ? P.cli : P.tec; fr.hidden = false; $('#plaVazio').hidden = true; };
@@ -7100,6 +7100,10 @@ function plaInit() {
     P.tec = r.tec; P.cli = r.cli; P.recsPadrao = r.recs || [];
     if (!P.recsEdit) $('#plaRecs').value = P.recsPadrao.join('\n');
     if ($('#plaRegime').value === 'auto' && r.resumo && r.resumo.regime_auto) $('#plaRegime').title = 'Detectado: ' + r.resumo.regime_auto;
+    const bs = (r.resumo && r.resumo.bases_lucro) || [], sel = $('#plaBase');
+    sel.innerHTML = bs.length ? bs.map((b) => `<option value="${b.id}"${b.id === r.resumo.base_lucro ? ' selected' : ''}>${b.rot}</option>`).join('')
+      : '<option value="auto">Sem balancete, ECD ou ECF</option>';
+    sel.disabled = bs.length < 2;
     $('#plaPar').hidden = false;
     ['#btnPlaTec', '#btnPlaCliHtml', '#btnPlaCliPdf'].forEach((s) => { $(s).disabled = false; });
     mostra();
@@ -7116,15 +7120,16 @@ function plaInit() {
     const r = await adm.planLer(P.paths);
     if (!r || r.error) { overlay(false); toast((r && r.error) || 'Falha na leitura.', true); return; }
     const q = r.qtd || {};
-    const lidos = [['fiscal', 'SPED Fiscal'], ['efdc', 'EFD-Contribuições'], ['ecd', 'ECD'], ['ecf', 'ECF'], ['simples', 'extrato(s) do Simples']]
+    const lidos = [['fiscal', 'SPED Fiscal'], ['efdc', 'EFD-Contribuições'], ['balancete', 'balancete(s)'], ['ecd', 'ECD'], ['ecf', 'ECF'], ['simples', 'extrato(s) do Simples']]
       .filter(([k]) => q[k]).map(([k, t]) => `${q[k]} ${t}`).join(' · ');
     $('#plaSel').textContent = lidos || 'nenhum arquivo reconhecido';
     P.recsEdit = false;
+    $('#plaBase').innerHTML = '<option value="auto">—</option>';
     await calc(false);
     if (lidos) toast(`Lidos: ${lidos}.`);
   });
   let tmr = null;
-  ['#plaRegime', '#plaAtiv', '#plaLc224'].forEach((s) => $(s).addEventListener('change', () => calc(false)));
+  ['#plaRegime', '#plaAtiv', '#plaLc224', '#plaBase'].forEach((s) => $(s).addEventListener('change', () => calc(false)));
   ['#plaIbs', '#plaSn', '#plaOutras'].forEach((s) => $(s).addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(() => calc(true), 700); }));
   $('#plaRecs').addEventListener('input', () => { P.recsEdit = true; });
   $('#btnPlaRecalc').addEventListener('click', () => calc(false));

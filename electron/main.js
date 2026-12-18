@@ -4006,7 +4006,7 @@ ipcMain.handle('ncmsus:exportar', (_evt, { decisoes } = {}) => _adm(async () => 
 // apresentação do cliente). Nada sai do computador.
 let _plaDados = null;       // { json, nome }
 ipcMain.handle('plan:pick', () => _adm(async () => {
-  const r = await dialog.showOpenDialog(mainWindow, { title: 'Arquivos da empresa: SPED Fiscal, EFD-Contribuições, ECD, ECF (.txt) e extratos do Simples (.pdf)',
+  const r = await dialog.showOpenDialog(mainWindow, { title: 'Arquivos da empresa: SPED Fiscal, EFD-Contribuições, ECD, ECF (.txt), balancete e extratos do Simples (.pdf)',
     properties: ['openFile', 'multiSelections'], filters: [{ name: 'SPED / extratos', extensions: ['txt', 'pdf'] }] });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
   return { paths: r.filePaths };
@@ -4022,7 +4022,7 @@ ipcMain.handle('plan:ler', (_evt, { paths } = {}) => _adm(async () => {
   if (d.erro) throw new Error(d.erro);
   if (_plaDados) fs.unlink(_plaDados.json, () => {});
   _plaDados = { json: base + '_dados.json' };
-  const qtd = {}; for (const k of ['fiscal', 'efdc', 'ecd', 'ecf', 'simples']) qtd[k] = (d[k] || []).length;
+  const qtd = {}; for (const k of ['fiscal', 'efdc', 'balancete', 'ecd', 'ecf', 'simples']) qtd[k] = (d[k] || []).length;
   return { qtd, avisos: d.avisos || [] };
 }));
 async function _plaCalc(par, imprimir) {

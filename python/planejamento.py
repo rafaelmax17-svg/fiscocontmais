@@ -43,7 +43,7 @@ ALIQ_MODAL = {'RO': 19.5}
 LIMITE_LC224 = 5_000_000.0
 
 PARAM_PADRAO = {'regime': 'auto', 'atividade': 'comercio', 'ibs': 17.5, 'pct_simples': 0.0, 'outras_desp': 0.0,
-                'lc224': True, 'recs': None}
+                'lc224': True, 'recs': None, 'base_lucro': 'auto'}
 
 
 # ------------------------------------------------------------------ utilidades
@@ -82,6 +82,16 @@ def _so(s):
 
 def tipo_arquivo(path):
     if path.lower().endswith('.pdf'):
+        try:
+            import pdfplumber
+            with pdfplumber.open(path) as pdf:
+                txt = _sem_acento(' '.join((pg.extract_text() or '') for pg in pdf.pages[:2]))
+        except Exception:  # noqa: BLE001
+            return 'simples'
+        if re.search(r'PGDAS|SIMPLES NACIONAL|\(RPA\)|RBT12', txt):
+            return 'simples'
+        if 'BALANCETE' in txt:
+            return 'balancete'
         return 'simples'
     try:
         with open(path, 'rb') as fh:
@@ -286,6 +296,47 @@ def ler_ecd(path):
             'nome': nome, 'contas_resultado': len(saldo), 'dre': dre}
 
 
+# ------------------------------------------------------------------ leitura: balancete do Domínio (PDF, mesmo leitor do módulo Contábil)
+def _data_br(s):
+    m = re.match(r'(\d{2})/(\d{2})/(\d{4})', s or '')
+    return (int(m.group(3)), int(m.group(2))) if m else None
+
+
+def ler_balancete(path):
+    import balancete_core as bc
+    d = bc.parse_balancete(path)
+    md, dre = d.get('empresa') or {}, d.get('dre') or {}
+    ircs = 0.0
+    ant_res = 0.0
+    for c in d.get('todas') or []:
+        if c.get('sintetica') or c.get('grupo') not in ('RESULTADO_DESP', 'RESULTADO_REC'):
+            continue
+        ant_res += abs(c.get('saldo_anterior') or 0.0)
+        if c['grupo'] == 'RESULTADO_DESP' and RX_IRCS.search(_sem_acento(c.get('descricao'))):
+            ircs += (c.get('saldo_atual') or 0.0) or max(0.0, (c.get('debito') or 0.0) - (c.get('credito') or 0.0))
+    ini, fim = _data_br(md.get('periodo_ini')), _data_br(md.get('periodo_fim'))
+    # meses que o resultado acumula: contas de resultado com saldo anterior = acumulado desde janeiro
+    if fim and ant_res > 0.01:
+        meses = fim[1]
+        desde = f'jan/{fim[0]}'
+    elif ini and fim:
+        meses = max(1, (fim[0] - ini[0]) * 12 + fim[1] - ini[1] + 1)
+        desde = f'{_MESES[ini[1] - 1]}/{ini[0]}'
+    else:
+        meses, desde = 12, ''
+    rotulo = f'{desde} a {_MESES[fim[1] - 1]}/{fim[0]}' if fim and desde else (md.get('periodo') or '')
+    resultado = dre.get('resultado', 0.0)
+    return {'tipo': 'balancete', 'arquivo': os.path.basename(path), 'nome': md.get('empresa') or '', 'periodo': rotulo, 'meses': meses,
+            'ano': str(fim[0]) if fim else '', 'fim': f'{fim[0]}-{fim[1]:02d}' if fim else '',
+            'dre': {'receita_bruta': dre.get('receita_bruta', 0.0), 'deducoes': dre.get('deducoes', 0.0), 'custos': dre.get('cmv', 0.0),
+                    'despesas': max(0.0, (dre.get('despesa_total') or 0.0) - (dre.get('cmv') or 0.0) - ircs),
+                    'ircs': ircs, 'lucro_liquido': resultado, 'lucro_antes': resultado + ircs},
+            'avisos': list(d.get('avisos') or [])}
+
+
+_MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+
+
 # ------------------------------------------------------------------ leitura: ECF (forma de tributação, lucro antes do IR e LALUR)
 RX_L300_ANTES = re.compile(r'ANTES D[AO]S? (PROVIS|IMPOSTO|IR\b|IRPJ|CONTRIBUI|TRIBUT)|RESULTADO ANTES|LUCRO ANTES')
 FORMA_TRIB = {'1': 'real', '2': 'real', '3': 'presumido', '4': 'presumido', '5': 'presumido', '6': 'arbitrado', '7': 'presumido',
@@ -358,16 +409,16 @@ def ler_simples(path):
 
 # ------------------------------------------------------------------ leitura de todos os arquivos
 def ler(caminhos):
-    dados = {'fiscal': [], 'efdc': [], 'ecd': [], 'ecf': [], 'simples': [], 'avisos': [], 'ignorados': []}
+    dados = {'fiscal': [], 'efdc': [], 'ecd': [], 'ecf': [], 'simples': [], 'balancete': [], 'avisos': [], 'ignorados': []}
     for p in caminhos:
         tp = tipo_arquivo(p)
         nome = os.path.basename(p)
         if not tp:
             dados['ignorados'].append(nome)
-            dados['avisos'].append(f'{nome}: não reconheci o arquivo (SPED Fiscal, EFD-Contribuições, ECD, ECF ou extrato do Simples em PDF).')
+            dados['avisos'].append(f'{nome}: não reconheci o arquivo (SPED Fiscal, EFD-Contribuições, ECD, ECF, balancete ou extrato do Simples em PDF).')
             continue
         try:
-            fn = {'fiscal': ler_fiscal, 'efdc': ler_efdc, 'ecd': ler_ecd, 'ecf': ler_ecf, 'simples': ler_simples}[tp]
+            fn = {'fiscal': ler_fiscal, 'efdc': ler_efdc, 'ecd': ler_ecd, 'ecf': ler_ecf, 'simples': ler_simples, 'balancete': ler_balancete}[tp]
             dados[tp].append(fn(p))
         except Exception as e:  # noqa: BLE001
             dados['avisos'].append(f'{nome}: não consegui ler ({e}).')
@@ -380,6 +431,7 @@ def ler(caminhos):
             dados['avisos'].append(f'{len(dados[k]) - len(vistos)} arquivo(s) de {ROTULO[k]} com competência repetida: usei um por mês.')
         dados[k] = sorted(vistos.values(), key=lambda x: x.get('comp') or '')
     dados['ecd'].sort(key=lambda x: x.get('ano') or '')
+    dados['balancete'].sort(key=lambda x: x.get('fim') or '')
     dados['ecf'].sort(key=lambda x: x.get('ano') or '')
     # monofásico pago como tributado e redução linear da LC 224 (detectores que já existem no sistema)
     efdc_paths = [p for p in caminhos if tipo_arquivo(p) == 'efdc']
@@ -627,32 +679,59 @@ def calcular(dados, par=None):
         pc_pres, pc_real = rec_trib * 0.0365, max(0.0, rec_trib * 0.0925 - cred_nc)
         pc_pres_orig = 'simulado: 3,65% sobre a receita'
         pc_real_orig = 'simulado: 9,25% sobre a receita menos créditos de compras, fretes e energia'
-    lucro, lucro_orig = None, ''
+    # base do lucro do Lucro Real: o Admin escolhe entre balancete, ECD e ECF (as que foram anexadas)
+    bal = dados.get('balancete', [])[-1] if dados.get('balancete') else None
+    bases = []
+    if bal:
+        bases.append({'id': 'balancete', 'rot': f'Balancete {bal["periodo"]}'})
+    if ecd:
+        bases.append({'id': 'ecd', 'rot': f'ECD {ecd["ano"]}'})
     if ecf and ecf['lucro_antes'] is not None:
-        lucro, lucro_orig = ecf['lucro_antes'], f'ECF {ecf["ano"]} (L300)'
-    elif ecd:
-        lucro, lucro_orig = ecd['dre']['lucro_antes'], f'ECD {ecd["ano"]} (saldos antes do encerramento, I355)'
+        bases.append({'id': 'ecf', 'rot': f'ECF {ecf["ano"]}'})
+    ids = [b['id'] for b in bases]
+    base = p.get('base_lucro') if p.get('base_lucro') in ids else (ids[0] if ids else '')
+    lucro, lucro_orig, dre_base, rec_base, frase_base = None, '', None, 0.0, ''
+    if base == 'balancete':
+        f12 = 12 / (bal['meses'] or 12)
+        dre_base = {k: v * f12 for k, v in bal['dre'].items()}
+        lucro, rec_base = dre_base['lucro_antes'], dre_base['receita_bruta']
+        lucro_orig = f'balancete de {bal["periodo"]}' + (f' ({bal["meses"]} meses, levado a 12)' if bal['meses'] != 12 else '')
+        frase_base = f'No balancete de {bal["periodo"]}'
+        if bal['meses'] != 12:
+            av.append(f'O balancete cobre {bal["meses"]} mês(es) de resultado ({bal["periodo"]}): lucro e receita foram levados a 12 meses.')
+        if not bal['dre']['ircs']:
+            av.append('O balancete não tem provisão de IRPJ/CSLL: o lucro considerado é o resultado do balancete. Confira se já tem os ajustes do mês (depreciação, provisões).')
+        av.extend(f'Balancete: {a}' for a in bal.get('avisos') or [])
+    elif base == 'ecf':
+        lucro, lucro_orig, frase_base = ecf['lucro_antes'], f'ECF {ecf["ano"]} (L300)', f'Na ECF de {ecf["ano"]}'
+        if ecd and ecd['ano'] == ecf['ano']:
+            dre_base, rec_base = ecd['dre'], ecd['dre']['receita_bruta']
+    elif base == 'ecd':
+        dre_base = ecd['dre']
+        lucro, rec_base = dre_base['lucro_antes'], dre_base['receita_bruta']
+        lucro_orig, frase_base = f'ECD {ecd["ano"]} (saldos antes do encerramento, I355)', f'Na ECD de {ecd["ano"]}'
     real = None
     if lucro is not None:
         ad_ir = ex_ir = ad_cs = ex_cs = 0.0
-        if ecf:
+        if ecf and (base == 'ecf' or (base == 'ecd' and ecd['ano'] == ecf['ano'])):
             ad_ir, ex_ir, ad_cs, ex_cs = ecf['ad_ir'], ecf['ex_ir'], ecf['ad_cs'], ecf['ex_cs']
+        elif ecf and base == 'balancete' and (ecf['ad_ir'] or ecf['ex_ir']):
+            av.append(f'As adições e exclusões do LALUR da ECF {ecf["ano"]} não foram aplicadas ao balancete (outro período).')
         b_ir, b_cs = lucro + ad_ir - ex_ir, lucro + ad_cs - ex_cs
         real = {'lucro': lucro, 'ad_ir': ad_ir, 'ex_ir': ex_ir, 'ad_cs': ad_cs, 'ex_cs': ex_cs, 'base_ir': b_ir, 'base_cs': b_cs,
                 'irpj': _irpj(b_ir), 'csll': max(0.0, b_cs) * 0.09, 'com_lalur': bool(ecf and (ad_ir or ex_ir))}
         if not ecf:
-            av.append('Sem a ECF, o Lucro Real usa o lucro contábil da ECD, sem as adições e exclusões do LALUR.')
+            av.append('Sem a ECF, o Lucro Real usa o lucro contábil, sem as adições e exclusões do LALUR.')
     elif regime != 'simples':
-        av.append('Sem ECD ou ECF não há lucro para calcular o IRPJ e a CSLL no Lucro Real: a comparação mostra só o PIS/COFINS.')
-    rec_ecd = ecd['dre']['receita_bruta'] if ecd else 0.0
-    margem = (lucro / (rec_ecd or receita) * 100) if (lucro is not None and (rec_ecd or receita)) else None
+        av.append('Sem balancete, ECD ou ECF não há lucro para calcular o IRPJ e a CSLL no Lucro Real: a comparação mostra só o PIS/COFINS.')
+    margem = (lucro / (rec_base or receita) * 100) if (lucro is not None and (rec_base or receita)) else None
     P = pres['irpj'] + pres['csll']
     L_eq = (P + 24_000) / 0.34 if P > 0.24 * 240_000 else P / 0.24
     margem_eq = L_eq / receita * 100 if receita else None
     comp = {'pres': {**pres, 'pc': pc_pres, 'pc_orig': pc_pres_orig}, 'pres_sem224': pres_sem,
             'real': ({**real, 'pc': pc_real, 'pc_orig': pc_real_orig} if real else {'pc': pc_real, 'pc_orig': pc_real_orig}),
             'atividade': pres_nome, 'p_ir': p_ir, 'p_cs': p_cs, 'excesso': exc, 'lc224': bool(p['lc224']),
-            'lucro_orig': lucro_orig, 'margem': margem, 'margem_eq': margem_eq, 'rec_trib': rec_trib, 'cred_nc': cred_nc, 'mono_c': mono_c}
+            'lucro_orig': lucro_orig, 'bases': bases, 'base': base, 'dre_base': dre_base, 'frase_base': frase_base, 'margem': margem, 'margem_eq': margem_eq, 'rec_trib': rec_trib, 'cred_nc': cred_nc, 'mono_c': mono_c}
     if real:
         tp = pres['irpj'] + pres['csll'] + pc_pres
         tr = real['irpj'] + real['csll'] + pc_real
@@ -703,12 +782,12 @@ def calcular(dados, par=None):
                      'det': '10% do benefício passou a ser devido em 2026' + (f' · diferença a conferir {_brl(lc["diferenca"])}' if abs(lc.get('diferenca') or 0) >= 0.01 else '')})
 
     res = {'empresa': {'nome': nome, 'cnpj': cnpj, 'uf': uf}, 'periodo': periodo, 'regime': regime, 'regime_auto': reg_auto,
-           'arquivos': {k: [x['arquivo'] for x in dados[k]] for k in ('fiscal', 'efdc', 'ecd', 'ecf', 'simples')},
+           'arquivos': {k: [x['arquivo'] for x in dados.get(k, [])] for k in ('fiscal', 'efdc', 'ecd', 'ecf', 'balancete', 'simples')},
            'receita': receita, 'rec_origem': rec_origem, 'compras': compras, 'fretes': fretes, 'energia': energia, 'ativo': ativo,
            'icms': icms, 'icms_origem': (F[0]['icms_origem'] if F else ''), 'pc_atual': pc_atual, 'das': das,
            'mix_v': mix_v, 'mix_c': mix_c, 'mix_fonte': mix_fonte, 'k': k, 'deb_1': deb_1, 'cred_1': cred_1,
            'linha': linha, 'simples': simples, 'comp': comp, 'b_icms': b_icms, 'b_pc': b_pc,
-           'mono_pago': dados.get('mono_pago', 0.0), 'par': p, 'avisos': av, 'ecd': ecd, 'ecf': ecf}
+           'mono_pago': dados.get('mono_pago', 0.0), 'par': p, 'avisos': av, 'ecd': ecd, 'ecf': ecf, 'bal': bal}
     res['recs_sugeridas'] = recomendacoes(res)
     return res
 
@@ -771,8 +850,8 @@ def recomendacoes(r):
     if r['regime'] == 'simples' and r.get('simples') and r['simples'].get('por_fora'):
         recs.append('Avaliar, a partir de 2027, recolher o IBS e a CBS fora do DAS se a empresa vende para outras empresas: '
                     'o cliente dela passa a ter crédito integral.')
-    if not r.get('ecd') and not r.get('ecf') and r['regime'] != 'simples':
-        recs.append('Enviar o balanço (ECD) ou a ECF para completar a comparação entre Lucro Presumido e Lucro Real.')
+    if not r.get('ecd') and not r.get('ecf') and not r.get('bal') and r['regime'] != 'simples':
+        recs.append('Enviar o balancete, o balanço (ECD) ou a ECF para completar a comparação entre Lucro Presumido e Lucro Real.')
     if r['regime'] == 'simples' and not (r.get('simples') or {}).get('por_fora'):
         recs.append('Enviar o SPED Fiscal com as compras para simularmos o IBS e a CBS fora do DAS.')
     if len(recs) < 2:
@@ -985,11 +1064,11 @@ def html_cliente(r, logo='', imprimir=False):
             marg = ''
             if c.get('margem_eq') is not None and c.get('margem') is not None:
                 marg = (f'<p class="txt">O Lucro Real compensa enquanto o lucro da empresa ficar <b>abaixo de cerca de {_pct(c["margem_eq"])} do faturamento</b>. '
-                        f'No último balanço ele foi de <b>{_pct(c["margem"])}</b>.</p>')
+                        f'{_e(c.get("frase_base") or "No último balanço")} ele foi de <b>{_pct(c["margem"])}</b>.</p>')
             bloco = f'<div class="card an"><div class="lb">Impostos federais por ano (IRPJ, CSLL e PIS/COFINS) · 2026</div>{barras}{box}{marg}</div>'
         else:
             bloco = ('<div class="card an"><div class="lb">Lucro Presumido × Lucro Real</div><p class="txt">Para comparar os dois regimes é preciso o lucro da empresa. '
-                     'Com o balanço (ECD) ou a ECF, esta tela mostra quanto a empresa pagaria em cada regime.</p></div>')
+                     'Com o balancete, o balanço (ECD) ou a ECF, esta tela mostra quanto a empresa pagaria em cada regime.</p></div>')
         tit3, q3 = 'Lucro Presumido ou Lucro Real?', 'Regime de tributação'
     passos = [('Dezembro/2026', 'Reunião de decisão do regime e revisão de preços'),
               ('Janeiro/2027', 'Início da CBS' + (' e do Imposto Seletivo' if mv.get('is_v') else '') + ' · opção pelo regime no 1º pagamento do ano'),
@@ -1050,7 +1129,7 @@ def html_tecnico(r, logo=''):
     per = f'{_mes_br(r["periodo"][0])} a {_mes_br(r["periodo"][1])}' if r['periodo'][0] else '—'
     arq = r['arquivos']
     chips = ''.join(f'<span class="chip {"ok" if arq[k] else "no"}">{"✓ " + str(len(arq[k])) if arq[k] else "—"} {rot}</span>'
-                    for k, rot in [('fiscal', 'SPED Fiscal'), ('efdc', 'EFD-Contribuições'), ('ecd', 'ECD'), ('ecf', 'ECF'), ('simples', 'Extrato do Simples')])
+                    for k, rot in [('fiscal', 'SPED Fiscal'), ('efdc', 'EFD-Contribuições'), ('balancete', 'Balancete'), ('ecd', 'ECD'), ('ecf', 'ECF'), ('simples', 'Extrato do Simples')])
     t26, t27, t33 = li[2026]['total'], li[2027]['total'], li[2033]['total']
     kp = [('Receita anual', r['receita'], r['rec_origem']), ('Tributos sobre consumo hoje' if not simples else 'DAS por ano', t26,
            ('ICMS + PIS/COFINS' if not simples else 'extrato do Simples')),
@@ -1113,9 +1192,19 @@ def html_tecnico(r, logo=''):
                     f'{_pct(c["mono_c"] * 100, 0)} das compras são monofásicas e não dão crédito).',
                     f'Lucro do Real: {_e(c["lucro_orig"]) or "não informado"}' + (f' · adições {_brl(rl.get("ad_ir"))} e exclusões {_brl(rl.get("ex_ir"))} do LALUR (IRPJ).' if rl.get('com_lalur') else '.'),
                     (f'Ponto de equilíbrio: o Real compensa com lucro até {_pct(c["margem_eq"])} da receita (margem do balanço: {_pct(c["margem"])}).' if c.get('margem') is not None else '')]
+        db = c.get('dre_base')
+        dre_html = ''
+        if db:
+            lb = [('Receita bruta', db.get('receita_bruta')), ('(−) Deduções', -(db.get('deducoes') or 0)), ('(−) Custos (CMV)', -(db.get('custos') or 0)),
+                  ('(−) Despesas', -(db.get('despesas') or 0))]
+            if db.get('outras_receitas'):
+                lb.append(('Outras receitas', db['outras_receitas']))
+            lb += [('Lucro antes do IRPJ e da CSLL', db.get('lucro_antes')), ('(−) IRPJ/CSLL provisionados', -(db.get('ircs') or 0)), ('Lucro líquido', db.get('lucro_liquido'))]
+            dre_html = (f'<h2 style="margin-top:14px">DRE da base escolhida · {_e(c["lucro_orig"])}</h2><table>' +
+                        ''.join(f'<tr{" class=tt" if "Lucro" in a else ""}><td>{a}</td><td class="r">{_brl(v or 0)}</td></tr>' for a, v in lb) + '</table>')
         sec_pr = f'''<section class="card an" id="regime"><h2>Lucro Presumido × Lucro Real</h2><table><tr><th></th><th class="r">Lucro Presumido</th><th class="r">Lucro Real</th></tr>{trs}</table>
           {f'<div class="kk"><div><small>Diferença 2026 (positivo = Real mais barato)</small><b>{_brl(c["dif_2026"])}</b></div><div><small>Diferença 2027 em diante (só IRPJ/CSLL)</small><b>{_brl(c["dif_2027"])}</b></div><div><small>Sem o acréscimo da LC 224</small><b>{_brl(c["dif_2027"] - c.get("efeito_lc224", 0))}</b></div></div>' if c.get("dif_2026") is not None else ''}
-          <ul class="nt">{''.join(f'<li>{x}</li>' for x in notas_pr if x)}</ul></section>'''
+          <ul class="nt">{''.join(f'<li>{x}</li>' for x in notas_pr if x)}</ul>{dre_html}</section>'''
     else:
         s = r.get('simples') or {}
         tb = ''.join(f'<tr><td>{k.upper()}</td><td class="r">{_brl(v)}</td></tr>' for k, v in (s.get('tributos') or {}).items() if v)
@@ -1205,7 +1294,8 @@ def main_cli(argv):
                 with open(opt('--cliente'), 'w', encoding='utf-8') as fh:
                     fh.write(html_cliente(res, logo, imprimir='--imprimir' in argv))
             out = {'resumo': {'empresa': res['empresa'], 'regime': res['regime'], 'regime_auto': res['regime_auto'],
-                              'receita': res['receita'], 'avisos': res['avisos'], 'periodo': res['periodo']},
+                              'receita': res['receita'], 'avisos': res['avisos'], 'periodo': res['periodo'],
+                              'bases_lucro': res['comp'].get('bases') or [], 'base_lucro': res['comp'].get('base') or ''},
                    'recs_sugeridas': res['recs_sugeridas']}
     except Exception as e:  # noqa: BLE001
         import traceback
