@@ -549,4 +549,15 @@ async function tick() {
   }
 }
 
-module.exports = { init, podeUsar, estado, salvarLogin, executar, proximo, HOST };
+// diagnóstico da última consulta (só o Admin): o passo a passo para copiar e colar, sem CPF (a senha nunca vai para o log)
+function diagnostico() {
+  if (!_admin()) throw new Error('Só o Admin vê o diagnóstico.');
+  let t = '';
+  try { t = fs.readFileSync(_logArq(), 'utf-8'); } catch (_) {}
+  t = t.replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '***.***.***-**');
+  if (t.length > 30000) t = '…' + t.slice(-30000);
+  const print = path.join(D.userData(), 'dae_ac_falha.png');
+  return { log: t || '(vazio: ainda não houve consulta neste computador)', arqLog: _logArq(), print: fs.existsSync(print) ? print : '' };
+}
+
+module.exports = { init, podeUsar, estado, salvarLogin, executar, proximo, diagnostico, HOST };

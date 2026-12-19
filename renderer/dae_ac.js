@@ -18,6 +18,21 @@
     $('#acRaiz').hidden = uf !== 'ac';
     if (uf === 'ac') carregar();
   }
+  async function diag() {
+    const r = await api().diag();
+    if (!r || r.error) { toast((r && r.error) || 'Sem diagnóstico.', true); return; }
+    let m = document.getElementById('acDiagBox');
+    if (!m) { m = document.createElement('div'); m.id = 'acDiagBox'; m.className = 'ac-diag'; document.body.appendChild(m); }
+    m.innerHTML = `<div class="ac-diag-in"><h3>Diagnóstico da consulta SEFAZ-AC</h3>
+      <p>Clique em <b>Copiar tudo</b> e cole na conversa com quem está ajustando o robô. ${r.print ? 'O print da tela do erro está na pasta (dae_ac_falha.png).' : ''}</p>
+      <textarea readonly>${e(r.log)}</textarea>
+      <div class="ac-diag-bt"><button class="act" id="acDiagCopiar">Copiar tudo</button><button class="act inv-export" id="acDiagPasta">Abrir a pasta dos arquivos</button><button class="act inv-export" id="acDiagFechar">Fechar</button></div></div>`;
+    m.hidden = false;
+    m.querySelector('#acDiagCopiar').onclick = async () => { try { await navigator.clipboard.writeText(r.log); toast('Diagnóstico copiado.'); } catch (_) { m.querySelector('textarea').select(); document.execCommand('copy'); toast('Diagnóstico copiado.'); } };
+    m.querySelector('#acDiagPasta').onclick = () => api().pastaDiag();
+    m.querySelector('#acDiagFechar').onclick = () => { m.hidden = true; };
+  }
+
   async function carregar() {
     if (!api()) return;
     const r = await api().estado();
@@ -58,7 +73,7 @@
     $('#acRaiz').innerHTML = `
       <div class="ac-top"><div class="ac-tit"><img class="ac-brasao" src="img/brasao-ac.png" alt=""><div><h2>Débitos e DAE · SEFAZ-AC</h2><p>Sefaz Online do Acre · DAE e Relação Analítica salvos na pasta do cliente › Relatórios › ano › mês do vencimento</p>
         <span class="ac-autotag" title="Todos os dias às ${e((r.horarios || []).join(' e '))}"><i></i>CONSULTA AUTOMATIZADA</span></div></div>
-        <div class="ac-acts">${r.admin ? `<label class="ac-ck" title="Só para o Admin conferir o robô: a equipe nunca vê a tela do portal"><input type="checkbox" id="acMostrar" ${A.mostrar ? 'checked' : ''}> Mostrar a janela do portal (Admin)</label>` : ''}
+        <div class="ac-acts">${r.admin ? `<button class="act inv-export" id="acDiag">Diagnóstico</button> <label class="ac-ck" title="Só para o Admin conferir o robô: a equipe nunca vê a tela do portal"><input type="checkbox" id="acMostrar" ${A.mostrar ? 'checked' : ''}> Mostrar a janela do portal (Admin)</label>` : ''}
           <button class="act inv-export" id="acConsultar" ${ocup || !r.configurado ? 'disabled' : ''}>Consultar débitos</button>
           <button class="act adm-go" id="acGerarTudo" ${ocup || !r.configurado || !nDeb ? 'disabled' : ''}>Gerar todos os DAEs e extratos</button></div></div>
       ${r.admin ? `<div class="ac-login">${login} <button class="act inv-export" id="acEditLogin">${r.configurado ? 'Alterar login do portal' : 'Cadastrar login do portal'}</button>
@@ -75,7 +90,7 @@
     A.rodando = true; A.prog = msg; desenha();
     const r = await api().executar({ ...opc, mostrar: A.mostrar });
     A.rodando = false; A.prog = '';
-    if (!r || r.error) { toast((r && r.error) || 'Falha na consulta.', true); await carregar(); return; }
+    if (!r || r.error) { toast((r && r.error) || 'Falha na consulta.', true); await carregar(); if (A.est && A.est.admin) diag(); return; }
     await carregar();
     const emps = (r.dados && r.dados.empresas) || [];
     const err = emps.filter((x) => x.erro).length;
@@ -84,6 +99,7 @@
   function liga() {
     const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
     on('#acMostrar', 'change', (ev) => { A.mostrar = ev.target.checked; });
+    on('#acDiag', 'click', diag);
     on('#acEditLogin', 'click', () => { A.form = !A.form; desenha(); });
     on('#acCancLogin', 'click', () => { A.form = false; desenha(); });
     on('#acSalvaLogin', 'click', async () => {

@@ -655,6 +655,8 @@ ipcMain.handle('daeac:estado', () => _daeAc(() => daeAc.estado()));
 ipcMain.handle('daeac:salvarLogin', (_evt, o) => _daeAc(() => daeAc.salvarLogin(o || {})));
 ipcMain.handle('daeac:executar', (_evt, o) => _daeAc(() => daeAc.executar(o || {})));
 ipcMain.handle('daeac:abrir', (_evt, arq) => _daeAc(async () => { if (arq && fs.existsSync(arq)) await shell.openPath(arq); else throw new Error('Arquivo não encontrado.'); return {}; }));
+ipcMain.handle('daeac:diag', () => _daeAc(() => daeAc.diagnostico()));
+ipcMain.handle('daeac:pastaDiag', () => _daeAc(() => { const d = daeAc.diagnostico(); shell.showItemInFolder(d.print || d.arqLog); return {}; }));
 ipcMain.handle('daeac:pasta', (_evt, arq) => _daeAc(async () => { if (arq && fs.existsSync(arq)) shell.showItemInFolder(arq); else throw new Error('Arquivo não encontrado.'); return {}; }));
 // Levantamento Contador EMPRESAS-SEFIN (Admin e quem o Admin liberar: módulo fiscal-contador) — electron/contador_sefin.js
 const contadorSefin = require('./contador_sefin');
