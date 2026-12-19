@@ -4002,9 +4002,9 @@ ipcMain.handle('ncmsus:exportar', (_evt, { decisoes } = {}) => _adm(async () => 
 }));
 
 // ---------------------------------------------------------------- Apuração do ICMS a partir do SPED Fiscal (Dashboard · equipe e Admin)
-// modelo "pva": mesmo layout dos Registros Fiscais da Apuração do ICMS do PVA (sem recibo, assinatura ou hash, que só o PVA
-// tem); modelo "sistema": relatório do FiscoCont+. Salva o PDF na pasta do cliente › Relatórios › ano › mês da competência
-// do arquivo; sem pasta encontrada, pergunta onde salvar. O nome leva "(FiscoCont)" para não sobrescrever a apuração do PVA.
+// Relatório detalhado do FiscoCont+ (E110, E111, C197/D197, E116, ST e DIFAL). Salva o PDF na pasta do cliente › Relatórios ›
+// ano › mês da competência do arquivo, como "Apuração SPED Fiscal - Detalhado MM-AAAA - EMPRESA - Original|Retificador.pdf";
+// sem pasta encontrada, pergunta onde salvar. (O modelo "pva" do Python não é usado pela tela: pedido do Rafael, 19/12/2026.)
 const _escH = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 ipcMain.handle('fiscal:apuracaoIcms', async (_evt, { sped, modelo } = {}) => {
   const pva = modelo === 'pva';
@@ -4017,10 +4017,8 @@ ipcMain.handle('fiscal:apuracaoIcms', async (_evt, { sped, modelo } = {}) => {
     if (r.erro) throw new Error(r.erro);
     const dt = String(r.dt_ini || ''), mm = dt.slice(2, 4), aaaa = dt.slice(4, 8);
     if (!/^\d{2}$/.test(mm) || !/^\d{4}$/.test(aaaa)) throw new Error('Não achei o período no registro 0000 do arquivo.');
-    const curto = (String(r.empresa || 'EMPRESA').trim().split(/\s+/)[0] || 'EMPRESA').replace(/[\\/:*?"<>|]/g, '');
-    const ret = r.fin === '1' ? ' Retificador' : '';
-    const nome = pva ? `Apuração SPED Fiscal ${mm}${aaaa}${ret} - ${curto}${_sufFilial(r.cnpj)} (FiscoCont).pdf`
-      : `Apuração ICMS ${mm}${aaaa}${ret} - ${curto}${_sufFilial(r.cnpj)} (painel FiscoCont).pdf`;
+    const emp = String(r.empresa || 'EMPRESA').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) || 'EMPRESA';
+    const nome = `Apuração SPED Fiscal - Detalhado ${mm}-${aaaa} - ${emp}${_sufFilial(r.cnpj)} - ${r.fin === '1' ? 'Retificador' : 'Original'}.pdf`;
     let dir = null;
     const cli = _cliDe({ nome: r.empresa, cnpj: r.cnpj });
     if (cli) { try { dir = pastaCliente.pastaMes(cli.dir, aaaa, mm, true); } catch (_) { dir = null; } }
