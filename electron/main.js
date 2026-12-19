@@ -641,6 +641,21 @@ const _dare = async (fn) => {
   if (sessionLocked) return { error: 'Sessão travada: digite a senha para continuar.' };
   try { return { ok: true, ...(await fn()) }; } catch (e) { return { error: String(e.message || e) }; }
 };
+// Débitos e DAE · SEFAZ-AC (submódulo de Débitos e DARE; mesmo acesso) — electron/dae_ac.js
+const daeAc = require('./dae_ac');
+daeAc.init({ userData: () => app.getPath('userData'), notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} },
+  escolherPasta: async (rot) => { const r = await dialog.showOpenDialog(mainWindow, { title: `Não achei a pasta do cliente · escolha onde salvar (${rot})`, properties: ['openDirectory', 'createDirectory'] });
+    return r.canceled || !r.filePaths.length ? null : r.filePaths[0]; } });
+const _daeAc = async (fn) => {
+  if (!daeAc.podeUsar()) return { error: 'Sem acesso ao módulo Débitos e DARE.' };
+  if (sessionLocked) return { error: 'Sessão travada: digite a senha para continuar.' };
+  try { return { ok: true, ...(await fn()) }; } catch (e) { return { error: String(e.message || e) }; }
+};
+ipcMain.handle('daeac:estado', () => _daeAc(() => daeAc.estado()));
+ipcMain.handle('daeac:salvarLogin', (_evt, o) => _daeAc(() => daeAc.salvarLogin(o || {})));
+ipcMain.handle('daeac:executar', (_evt, o) => _daeAc(() => daeAc.executar(o || {})));
+ipcMain.handle('daeac:abrir', (_evt, arq) => _daeAc(async () => { if (arq && fs.existsSync(arq)) await shell.openPath(arq); else throw new Error('Arquivo não encontrado.'); return {}; }));
+ipcMain.handle('daeac:pasta', (_evt, arq) => _daeAc(async () => { if (arq && fs.existsSync(arq)) shell.showItemInFolder(arq); else throw new Error('Arquivo não encontrado.'); return {}; }));
 // Levantamento Contador EMPRESAS-SEFIN (Admin e quem o Admin liberar: módulo fiscal-contador) — electron/contador_sefin.js
 const contadorSefin = require('./contador_sefin');
 contadorSefin.init({ pode: () => _podeModulo('fiscal-contador'), userData: () => app.getPath('userData'), notificar: (c, d) => { try { mainWindow && mainWindow.webContents.send(c, d); } catch (_) {} } });

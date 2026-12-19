@@ -213,6 +213,14 @@ service cloud.firestore {
 
     // Configurações da equipe definidas pelo Admin (ex.: corretor = quais conferências a equipe recebe na
     // Análise Inteligente do Corretor do SPED). Toda a equipe ativa lê; só o Admin grava.
+    // Login do portal Sefaz Online do Acre (Débitos e DAE · SEFAZ-AC): só o Admin grava; lê quem tem o módulo Débitos e DARE
+    // (o robô roda no computador de quem consulta e precisa do login para entrar no portal).
+    match /portais_cred/{doc} {
+      allow read: if admin() || (ativo() && (
+        (cadastro().get('modulos', null) != null && 'fiscal-dare' in cadastro().modulos)
+        || (cadastro().get('modulos', null) == null && cadastro().get('perfil', '') == 'fiscal')));
+      allow write: if admin();
+    }
     match /config_equipe/{doc} {
       allow read: if ativo();
       allow write: if admin();

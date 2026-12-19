@@ -1378,7 +1378,10 @@
       <div class="view" id="view-fiscal-benef" hidden><div id="bfRaiz"></div></div>
       <div class="view" id="view-fiscal-contador" hidden><div id="ctRaiz"></div></div>
       <div class="view" id="view-admin-planilhas" hidden><div id="plRaiz" class="pl"></div></div>
-      <div class="view" id="view-fiscal-dare" hidden><div id="drRaiz" class="fc dr"></div></div>
+      <div class="view" id="view-fiscal-dare" hidden>
+        <div class="uf-tabs" id="drUf"><button type="button" class="on" data-uf="ro">Rondônia · SEFIN-RO</button><button type="button" data-uf="ac">Acre · SEFAZ-AC<em class="dl-novo">NOVO</em></button></div>
+        <div id="drRaiz" class="fc dr"></div><div id="acRaiz" class="ac" hidden></div>
+      </div>
       <div class="view" id="view-fiscal-reinf" hidden><div id="rfRaiz" class="rf"></div></div>
       <div class="view" id="view-fiscal-mit" hidden><div id="mtRaiz" class="mt"></div></div>
       <div class="view" id="view-fiscal-giam" hidden><div id="gmRaiz" class="rf gm"></div></div>
@@ -1937,6 +1940,7 @@
   <script src="planilhas.js"></script>
 <script src="pop.js"></script>
   <script src="dare.js"></script>
+  <script src="dae_ac.js"></script>
   <script src="reinf.js"></script>
   <script src="giam.js"></script>
   <script src="dfe-notas.js"></script>

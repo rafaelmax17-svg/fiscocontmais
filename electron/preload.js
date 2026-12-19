@@ -165,6 +165,15 @@ contextBridge.exposeInMainWorld('fiscocont', {
     importar: () => ipcRenderer.invoke('contador:importar'),
     onProgresso: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on('contador:progresso', h); return () => ipcRenderer.removeListener('contador:progresso', h); },
   },
+  daeac: {
+    estado: () => ipcRenderer.invoke('daeac:estado'),
+    salvarLogin: (o) => ipcRenderer.invoke('daeac:salvarLogin', o),
+    executar: (o) => ipcRenderer.invoke('daeac:executar', o),
+    abrir: (arq) => ipcRenderer.invoke('daeac:abrir', arq),
+    pasta: (arq) => ipcRenderer.invoke('daeac:pasta', arq),
+    onProgresso: (cb) => { ipcRenderer.removeAllListeners('daeac:progresso'); ipcRenderer.on('daeac:progresso', (_e, d) => cb(d)); },
+    onEmpresa: (cb) => { ipcRenderer.removeAllListeners('daeac:empresa'); ipcRenderer.on('daeac:empresa', (_e, d) => cb(d)); },
+  },
   dare: {
     ler: (ano) => ipcRenderer.invoke('dare:ler', ano),
     dados: (ano) => ipcRenderer.invoke('dare:dados', ano),
