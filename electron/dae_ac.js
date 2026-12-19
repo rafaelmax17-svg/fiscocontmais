@@ -103,7 +103,7 @@ async function salvarLogin({ login, senha } = {}) {
 
 // ------------------------------------------------------------------ janela do robô
 function _janela(mostrar) {
-  if (W && !W.isDestroyed()) { if (mostrar) W.show(); return W; }
+  if (W && !W.isDestroyed()) { if (mostrar) { W.setPosition(80, 60); W.show(); } return W; }
   const ses = session.fromPartition(PARTICAO);
   if (!ses.__daeac) {
     ses.__daeac = true;
@@ -116,11 +116,15 @@ function _janela(mostrar) {
       item.once('done', (_ev, st) => { if (st === 'completed') b.resolve(b.arq); else b.reject(new Error(`o download do PDF não terminou (${st})`)); });
     });
   }
-  W = new BrowserWindow({ width: 1280, height: 900, show: !!mostrar, title: 'Sefaz Online · Acre (FiscoCont+)', autoHideMenuBar: true,
-    webPreferences: { partition: PARTICAO, contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: false } });
+  // Sem "Mostrar a janela": a janela fica ABERTA fora da área visível da tela, e não escondida. Escondida, o Chromium pausa as
+  // animações e a página vê "aba oculta", e a lista "Selecione um contribuinte" do portal não chega a aparecer.
+  W = new BrowserWindow({ width: 1280, height: 900, show: false, title: 'Sefaz Online · Acre (FiscoCont+)', autoHideMenuBar: true,
+    ...(mostrar ? {} : { x: -20000, y: -20000, skipTaskbar: true, focusable: false }),
+    webPreferences: { partition: PARTICAO, contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: false, backgroundThrottling: false } });
+  if (mostrar) W.show(); else W.showInactive();
   W.webContents.setWindowOpenHandler(({ url }) => {
     log(`nova janela: ${String(url).split('?')[0]}`);
-    return { action: 'allow', overrideBrowserWindowOptions: { show: false, webPreferences: { partition: PARTICAO, sandbox: true, plugins: false } } };
+    return { action: 'allow', overrideBrowserWindowOptions: { show: false, webPreferences: { partition: PARTICAO, sandbox: true, plugins: false, backgroundThrottling: false } } };
   });
   W.webContents.on('did-create-window', (cw) => { setTimeout(() => { try { if (!cw.isDestroyed()) cw.close(); } catch (_) {} }, 60000); });
   W.on('closed', () => { W = null; });
@@ -403,7 +407,10 @@ async function executar(opc = {}) {
   ((antes && antes.empresas) || []).forEach((x) => (x.debitos || []).forEach((y) => conhecidos.add(`${x.ie}|${y.doc}`)));
   try {
     _janela(!!opc.mostrar);
+    log(`início (${opc.auto ? 'automática' : 'manual'}${opc.mostrar ? ', janela visível' : ''})`);
     await _entrar(cred);
+    await _sleep(2500);
+    await _dump('depois do login');
     const lista = await _abreLista();
     if (!lista || !lista.length) { await _print('dae_ac_falha.png'); throw new Error('Não consegui ler a lista "Selecione um contribuinte" do portal. O passo a passo ficou em "dae_ac_log.txt" e o print em "dae_ac_falha.png", na pasta de dados do FiscoCont+: me mande os dois.'); }
     log(`${lista.length} contribuinte(s) na lista`);
