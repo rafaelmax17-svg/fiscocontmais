@@ -330,6 +330,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
     inutExportarHtml: () => ipcRenderer.invoke('fiscal:inutExportarHtml'),
     inutEnviar: (o) => ipcRenderer.invoke('fiscal:inutEnviar', o),
     dashboard: (spedPath) => ipcRenderer.invoke('fiscal:dashboard', spedPath),
+    apuracaoIcms: (sped, modelo) => ipcRenderer.invoke('fiscal:apuracaoIcms', { sped, modelo }),
     pickSpedsLote: (pasta) => ipcRenderer.invoke('fiscal:pickSpedsLote', { pasta: !!pasta }),
     dashLote: (paths) => ipcRenderer.invoke('fiscal:dashLote', paths),
     dashLoteExport: (formato, filtro) => ipcRenderer.invoke('fiscal:dashLoteExport', { formato, filtro }),

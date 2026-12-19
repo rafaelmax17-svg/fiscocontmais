@@ -721,7 +721,7 @@ function resetSpedGlobal() {
     ['#freteFrame', '#freteEmpty', ['#btnFreteHtml', '#btnFretePdf']],
   ];
   const single = [
-    ['#spedFrame', '#spedEmpty', ['#btnSpedHtml', '#btnSpedPdf']],
+    ['#spedFrame', '#spedEmpty', ['#btnSpedHtml', '#btnSpedPdf', '#btnApuPva', '#btnApuSis']],
     ['#docsFrame', '#docsEmpty', ['#btnDocsHtml', '#btnDocsPdf']],
     ['#auditFrame', '#auditEmpty', ['#btnAuditHtml', '#btnAuditPdf']],
   ];
@@ -765,6 +765,7 @@ function bindFiscal() {
     FISCAL.dashLote = false;
     fr.hidden = false; $('#spedEmpty').hidden = true;
     $('#btnSpedHtml').disabled = false; $('#btnSpedPdf').disabled = false;
+    $('#btnApuPva').disabled = false; $('#btnApuSis').disabled = false;
 
     // Mesmo SPED: já carrega a relação de Documentos de entrada junto, sem precisar importar de novo
     overlay(true, 'Montando a relação de documentos de entrada…');
@@ -795,6 +796,17 @@ function bindFiscal() {
     if (r.error) toast(r.error, true); else if (r.arquivo) toast('Salvo: ' + r.arquivo);
   };
   $('#btnSpedHtml').addEventListener('click', () => _exportDash('html'));
+  const _apu = async (modelo) => {
+    if (!FISCAL.dashSped || FISCAL.dashLote) { toast('Importe um SPED Fiscal no Dashboard.', true); return; }
+    overlay(true, 'Gerando a apuração do ICMS…');
+    const r = await window.fiscocont.fiscal.apuracaoIcms(FISCAL.dashSped, modelo);
+    overlay(false);
+    if (!r || r.canceled) return;
+    if (r.error) { toast(r.error, true); return; }
+    toast((r.naPasta ? 'Apuração salva na pasta do cliente: ' : 'Apuração salva: ') + String(r.path).split(/[\\/]/).slice(-3).join(' › '));
+  };
+  $('#btnApuPva').addEventListener('click', () => _apu('pva'));
+  $('#btnApuSis').addEventListener('click', () => _apu('sistema'));
   $('#btnSpedPdf').addEventListener('click', () => _exportDash('pdf'));
 
   // ---- Dashboard em lote (só Admin): vários meses e filiais da mesma empresa ----
@@ -817,6 +829,7 @@ function bindFiscal() {
       FISCAL.dashLote = true; FISCAL.dashSped = null;
       fr.hidden = false; $('#spedEmpty').hidden = true;
       $('#btnSpedHtml').disabled = false; $('#btnSpedPdf').disabled = false;
+      $('#btnApuPva').disabled = true; $('#btnApuSis').disabled = true;   // apuração é por arquivo: no lote, importe o mês
       const R = res.resumo || {};
       const lb = $('#spedArqNome'); if (lb) { lb.textContent = `Lote: ${R.usados} de ${R.arquivos} arquivos · ${R.estabs} estabelecimento(s) · ${R.comps} competência(s)`; lb.title = pk.pasta || pk.paths.join('\n'); }
       toast(`Consolidado gerado: ${R.empresa || ''} · ${R.usados} arquivo(s)`);

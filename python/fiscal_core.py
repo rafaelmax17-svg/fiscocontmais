@@ -3577,6 +3577,9 @@ def main(argv):
     if modo == 'revisao-saidas':          # Revisão das notas de saída (só Admin)
         import revisao_saidas as _rvs
         return _rvs.main_cli(argv[1:])
+    if modo == 'apuracao-icms':           # Apuração do ICMS a partir do SPED (modelo do PVA ou do FiscoCont+)
+        import apuracao_icms_rel as _apu
+        return _apu.main_cli(argv[1:])
     if modo == 'planejamento':            # Planejamento Tributário · hoje × Reforma (só Admin)
         import planejamento as _pla
         return _pla.main_cli(argv[1:])

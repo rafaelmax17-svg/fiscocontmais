@@ -4001,6 +4001,66 @@ ipcMain.handle('ncmsus:exportar', (_evt, { decisoes } = {}) => _adm(async () => 
   return { path: r.filePath };
 }));
 
+// ---------------------------------------------------------------- Apuração do ICMS a partir do SPED Fiscal (Dashboard · equipe e Admin)
+// modelo "pva": mesmo layout dos Registros Fiscais da Apuração do ICMS do PVA (sem recibo, assinatura ou hash, que só o PVA
+// tem); modelo "sistema": relatório do FiscoCont+. Salva o PDF na pasta do cliente › Relatórios › ano › mês da competência
+// do arquivo; sem pasta encontrada, pergunta onde salvar. O nome leva "(FiscoCont)" para não sobrescrever a apuração do PVA.
+const _escH = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+ipcMain.handle('fiscal:apuracaoIcms', async (_evt, { sped, modelo } = {}) => {
+  const pva = modelo === 'pva';
+  const base = path.join(os.tmpdir(), `fc_apu_${Date.now()}`);
+  try {
+    if (!sped || !fs.existsSync(sped)) throw new Error('Importe o SPED Fiscal no Dashboard primeiro.');
+    await runFiscal(['apuracao-icms', '--sped', sped, '--modelo', pva ? 'pva' : 'sistema', '--html', base + '.html', '--json', base + '.json', '--exportar',
+      ...(pva ? ['--imprimir'] : [])], base + '.json');
+    const r = JSON.parse(fs.readFileSync(base + '.json', 'utf-8'));
+    if (r.erro) throw new Error(r.erro);
+    const dt = String(r.dt_ini || ''), mm = dt.slice(2, 4), aaaa = dt.slice(4, 8);
+    if (!/^\d{2}$/.test(mm) || !/^\d{4}$/.test(aaaa)) throw new Error('Não achei o período no registro 0000 do arquivo.');
+    const curto = (String(r.empresa || 'EMPRESA').trim().split(/\s+/)[0] || 'EMPRESA').replace(/[\\/:*?"<>|]/g, '');
+    const ret = r.fin === '1' ? ' Retificador' : '';
+    const nome = pva ? `Apuração SPED Fiscal ${mm}${aaaa}${ret} - ${curto}${_sufFilial(r.cnpj)} (FiscoCont).pdf`
+      : `Apuração ICMS ${mm}${aaaa}${ret} - ${curto}${_sufFilial(r.cnpj)} (painel FiscoCont).pdf`;
+    let dir = null;
+    const cli = _cliDe({ nome: r.empresa, cnpj: r.cnpj });
+    if (cli) { try { dir = pastaCliente.pastaMes(cli.dir, aaaa, mm, true); } catch (_) { dir = null; } }
+    let destino;
+    if (dir) destino = path.join(dir, nome);
+    else {
+      const s = await dialog.showSaveDialog(mainWindow, { title: 'Não achei a pasta do cliente · escolha onde salvar a apuração', defaultPath: nome,
+        filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+      if (s.canceled || !s.filePath) return { canceled: true };
+      destino = s.filePath;
+    }
+    const w = new BrowserWindow({ show: false, width: 1100, height: 1400, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
+    try {
+      await w.loadFile(base + '.html');
+      let opt;
+      if (pva) {
+        const h = r.cab_pva || {};
+        const header = `<div style="width:100%;margin:0 12mm;font-family:Arial,Helvetica,sans-serif;font-size:8.5px;color:#000;line-height:1.35">
+          <div style="text-align:center;font-weight:bold;font-size:10px;margin-bottom:4px">${_escH(h.titulo)}</div>
+          <div>CONTRIBUINTE: ${_escH(h.contribuinte)}</div><div>CNPJ/CPF: ${_escH(h.cnpj)} &nbsp; INSCRIÇÃO ESTADUAL: ${_escH(h.ie)}</div>
+          <div>PERÍODO DA ESCRITURAÇÃO: ${_escH(h.periodo)}</div></div>`;
+        const footer = `<div style="width:100%;margin:0 12mm;border-top:1px solid #000;padding-top:3px;font-family:Arial,Helvetica,sans-serif;font-size:7.5px;color:#000;display:flex;justify-content:space-between">
+          <span>Relatório elaborado pelo FiscoCont+ (Liddera) a partir do arquivo do SPED Fiscal · não é o relatório emitido pelo PVA/Sped</span>
+          <span>Página <span class="pageNumber"></span> de <span class="totalPages"></span></span></div>`;
+        opt = { pageSize: 'A4', printBackground: true, displayHeaderFooter: true, headerTemplate: header, footerTemplate: footer,
+          margins: { marginType: 'custom', top: 1.18, bottom: 0.7, left: 0.47, right: 0.47 } };
+      } else {
+        opt = { pageSize: 'A4', printBackground: true, margins: { marginType: 'custom', top: 0.3, bottom: 0.3, left: 0.3, right: 0.3 } };
+      }
+      fs.writeFileSync(destino, await w.webContents.printToPDF(opt));
+    } finally { try { w.destroy(); } catch (_) {} }
+    shell.openPath(destino);
+    return { ok: true, path: destino, naPasta: !!dir };
+  } catch (e) {
+    return { error: e.message || String(e) };
+  } finally {
+    for (const s of ['.html', '.json']) fs.unlink(base + s, () => {});
+  }
+});
+
 // ---------------------------------------------------------------- Planejamento Tributário · hoje × Reforma (só Admin)
 // python/planejamento.py: fase "ler" (arquivos → dados) e fase "calcular" (dados + parâmetros → relatório técnico e
 // apresentação do cliente). Nada sai do computador.
