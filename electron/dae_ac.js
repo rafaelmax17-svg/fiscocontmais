@@ -147,12 +147,44 @@ async function _js(code) {
   }
   return r;
 }
+// Clique "de verdade": o mouse do sistema clica no centro do elemento (o portal ignora cliques simulados por script).
+// 'acha' é um trecho JS que devolve o elemento (com __fc disponível). Só no quadro principal.
+async function _clicaReal(acha, rot) {
+  const w = _janela(); const wc = w.webContents;
+  await _sleep(150);
+  const c = await wc.executeJavaScript(`(() => { ${JS_BASE} const el = (() => { ${acha} })(); return __fc.centro(el); })()`, true).catch(() => null);
+  if (!c) return null;
+  await _sleep(250);   // o scroll terminar
+  const c2 = await wc.executeJavaScript(`(() => { ${JS_BASE} const el = (() => { ${acha} })(); if (!el) return null; const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`, true).catch(() => null) || c;
+  const ev = (type, extra = {}) => { try { wc.sendInputEvent({ type, x: c2.x, y: c2.y, ...extra }); } catch (_) {} };
+  ev('mouseEnter'); ev('mouseMove'); await _sleep(120);
+  ev('mouseDown', { button: 'left', clickCount: 1 }); await _sleep(70);
+  ev('mouseUp', { button: 'left', clickCount: 1 });
+  if (rot) log(`clique real em ${rot}: ${c.tag} "${c.txt}" (${c2.x},${c2.y})`);
+  return c;
+}
+// clique real no elemento com esse texto; se não achar no quadro principal, o clique simulado (procura também nos iframes)
+async function _clicaTexto(rx, sel) {
+  const c = await _clicaReal(`return __fc.acha(${JSON.stringify(rx)}, ${JSON.stringify(sel || '')} || undefined);`, `"${rx.replace(/\\[sS]\*|\^|\$/g, '')}"`);
+  if (c) return c.txt;
+  return _js(jsClicaTexto(rx, sel)).catch(() => null);
+}
+// aviso de autorregularização: SEMPRE "Lembrar depois" (nunca "Acessar Autorregularização")
+async function _aviso() {
+  const c = await _clicaReal(`return __fc.acha('^\\\\s*lembrar depois\\\\s*$', 'button,a');`, '"Lembrar depois"');
+  if (c) { await _sleep(900); return 'lembrar'; }
+  return _js(JS_AVISO).catch(() => null);
+}
 // o que a tela mostra (vai para o log quando algo não abre: ajuda a ajustar o robô ao portal)
 async function _dump(rot) {
   const code = `(() => { const t = (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ');
     return { url: location.href.split('?')[0], tabelas: document.querySelectorAll('table').length, tr: document.querySelectorAll('tr').length,
       linhas: document.querySelectorAll('[role=row]').length, ies: (t.match(/\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}/g) || []).length,
-      iframes: document.querySelectorAll('iframe').length, texto: t.slice(0, 900) }; })()`;
+      iframes: document.querySelectorAll('iframe').length, texto: t.slice(0, 900),
+      alvo: (() => { const el = [...document.querySelectorAll('a,button,span,div,li,p,input')].filter((x) => /selecione um contribuinte/i.test(x.innerText || x.value || x.placeholder || '')).sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0];
+        const out = []; let x = el; for (let i = 0; x && i < 5; i++, x = x.parentElement) out.push(x.tagName + (x.id ? '#' + x.id : '') + (x.className && typeof x.className === 'string' ? '.' + x.className.trim().split(/\\s+/).join('.') : '') + [...x.attributes].filter((a) => /^(data-|role|aria-|onclick|href)/.test(a.name)).map((a) => '[' + a.name + '=' + String(a.value).slice(0, 60) + ']').join(''));
+        return out.join(' < '); })() }; })()`;
   try {
     const w = _janela();
     const fr = [w.webContents.mainFrame, ...w.webContents.mainFrame.framesInSubtree.filter((f) => f !== w.webContents.mainFrame)];
@@ -180,7 +212,14 @@ __fc.txt = (el) => (el.innerText || el.value || '').replace(/\\s+/g, ' ').trim()
 __fc.acha = (rx, sel) => { const re = new RegExp(rx, 'i'); const els = [...document.querySelectorAll(sel || 'button,a,[role=button],li,span,div,td,label,input[type=button],input[type=submit]')]
   .filter((el) => __fc.vis(el) && re.test(__fc.txt(el)));
   els.sort((a, b) => __fc.txt(a).length - __fc.txt(b).length); return els[0] || null; };
-__fc.clica = (el) => { if (!el) return false; el.scrollIntoView({ block: 'center' }); ['mouseover', 'mousedown', 'mouseup', 'click'].forEach((t) => el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }))); return true; };
+__fc.clica = (el) => { if (!el) return false; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect();
+  const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+  ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointerdown', 'mousedown'].forEach((t) => el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, o) : new MouseEvent(t, o)));
+  try { el.focus && el.focus(); } catch (_) {}
+  ['pointerup', 'mouseup', 'click'].forEach((t) => el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, o) : new MouseEvent(t, o))); return true; };
+// centro do elemento na tela (para o clique "de verdade", com o mouse do sistema)
+__fc.centro = (el) => { if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return null; return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), txt: __fc.txt(el).slice(0, 60), tag: el.tagName }; };
 __fc.poe = (el, v) => { const p = Object.getPrototypeOf(el); const d = Object.getOwnPropertyDescriptor(p, 'value'); d.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new Event('blur', { bubbles: true })); };
 true;`;
 const jsClicaTexto = (rx, sel) => `(() => { ${JS_BASE} const el = __fc.acha(${JSON.stringify(rx)}, ${JSON.stringify(sel || '')} || undefined); return __fc.clica(el) ? __fc.txt(el).slice(0, 80) : null; })()`;
@@ -308,26 +347,32 @@ async function _entrar(cred) {
   await _print('dae_ac_falha.png');
   throw new Error('O login no Sefaz Online do Acre não terminou. O print da tela ficou em "dae_ac_falha.png", na pasta de dados do FiscoCont+.');
 }
+const JS_ACHA_SELECIONE = `const els = [...document.querySelectorAll('a,button,[role=button],li,span,div,p,h1,h2,h3,h4,h5,h6,input')].filter((x) => __fc.vis(x)
+    && /^\\s*(selecione um contribuinte|\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}\\s*[-–].*)\\s*$/i.test(__fc.txt(x) || x.placeholder || ''));
+  els.sort((a, b) => __fc.txt(a).length - __fc.txt(b).length); return els[0] || null;`;
 async function _abreLista() {
-  await _js(JS_AVISO).catch(() => null);
+  await _aviso();
   let l = await _js(JS_LISTA).catch(() => null);
   if (l && l.length) return l;
-  // a lista abre ao clicar em "Selecione um contribuinte" (ou no nome da empresa já escolhida) e leva alguns segundos carregando
-  const alvos = ['^\\s*selecione um contribuinte\\s*$', '^\\s*\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}\\s*[-–].*$'];
-  for (let tent = 0; tent < 3; tent++) {
-    let clicou = null;
-    for (const rx of alvos) {
-      clicou = await _js(`(() => { ${JS_BASE} const el = __fc.acha(${JSON.stringify(rx)}, 'a,button,[role=button],li,span,div,p,h1,h2,h3,h4,h5,h6');
-        if (!el) return null; const alvo = ${tent} === 1 ? (el.closest('a,button,[role=button],li') || el.parentElement || el) : el; __fc.clica(alvo); return __fc.txt(alvo).slice(0, 60) || 'ok'; })()`).catch(() => null);
-      if (clicou) break;
+  // A lista abre ao clicar em "Selecione um contribuinte" (ou no nome da empresa já escolhida) e leva alguns segundos
+  // carregando. O portal só reage ao clique de mouse de verdade: 1º no texto, 2º no link/botão em volta, 3º no ícone ao lado.
+  const alvos = [
+    [JS_ACHA_SELECIONE, 'texto "Selecione um contribuinte"'],
+    [`const el = (() => { ${JS_ACHA_SELECIONE} })(); return el && (el.closest('a,button,[role=button],[data-toggle],[data-bs-toggle],li') || el.parentElement);`, 'link em volta'],
+    [`const el = (() => { ${JS_ACHA_SELECIONE} })(); if (!el) return null; const p = el.closest('a,button,li,div') || el.parentElement; return p.querySelector('i,svg,img') || p;`, 'ícone ao lado'],
+  ];
+  for (let tent = 0; tent < alvos.length; tent++) {
+    const c = await _clicaReal(alvos[tent][0], alvos[tent][1]);
+    if (!c) {   // sem mouse (raro): clique simulado
+      const t = await _js(`(() => { ${JS_BASE} const el = (() => { ${alvos[tent][0]} })(); return __fc.clica(el) ? __fc.txt(el).slice(0, 60) : null; })()`).catch(() => null);
+      log(`lista de contribuintes: clique simulado ${tent + 1} (${t || 'não achei onde clicar'})`);
     }
-    log(`lista de contribuintes: clique ${tent + 1} (${clicou || 'não achei onde clicar'})`);
-    const ate = Date.now() + 40000;
+    const ate = Date.now() + 30000;
     while (Date.now() < ate) {
       await _sleep(1200);
       l = await _js(JS_LISTA).catch(() => null);
       if (l && l.length) { log(`lista aberta: ${l.length} contribuinte(s)`); return l; }
-      if (Date.now() > ate - 25000 && !(await _js(JS_CARREGANDO).catch(() => null))) break;   // parou de carregar e nada apareceu
+      if (Date.now() > ate - 20000 && !(await _js(JS_CARREGANDO).catch(() => null))) break;
     }
   }
   await _dump('lista');
@@ -338,20 +383,26 @@ async function _selecionar(emp) {
   if (st && st.contrib === emp.ie) return;
   const l = await _abreLista();
   if (!l) throw new Error('a lista de contribuintes não abriu');
-  if (!(await _js(jsEscolhe(emp.ie)))) throw new Error('a empresa não está na lista de contribuintes');
-  const ok = await _espera(`(() => { const t = document.body.innerText; return t.includes(${JSON.stringify(emp.ie)} + ' -') || t.includes(${JSON.stringify(emp.ie)} + ' –') || null; })()`, 20000);
+  const achaIe = `const g = __fc.grade(${COLS_LISTA}, 'ie', ${RX_IE}); const l = g && g.find((x) => x.ie === ${JSON.stringify(emp.ie)}); return l ? l._el : null;`;
+  const trocou = `(() => { const t = document.body.innerText; return t.includes(${JSON.stringify(emp.ie)} + ' -') || t.includes(${JSON.stringify(emp.ie)} + ' –') || null; })()`;
+  let ok = null;
+  if (await _clicaReal(`${JS_GRADE} ${achaIe}`, `empresa ${emp.ie}`)) ok = await _espera(trocou, 15000);
+  if (!ok) {
+    if (!(await _js(jsEscolhe(emp.ie)))) throw new Error('a empresa não está na lista de contribuintes');
+    ok = await _espera(trocou, 20000);
+  }
   if (!ok) throw new Error('o portal não trocou para a empresa');
   await _sleep(1500);
-  for (let i = 0; i < 3; i++) { const a = await _js(JS_AVISO).catch(() => null); if (!a) break; log(`aviso fechado (${a})`); await _sleep(900); }
+  for (let i = 0; i < 3; i++) { const a = await _aviso(); if (!a) break; log(`aviso fechado (${a})`); await _sleep(900); }
 }
 async function _abreDebitos() {
   await _vai(URL_CC);
-  await _js(JS_AVISO).catch(() => null);
+  await _aviso();
   if (!(await _js(`/D[ée]bitos Vencidos e a Vencer/i.test(document.body.innerText)`).catch(() => false))) {
-    await _js(jsClicaTexto('^\\s*m[óo]dulos\\s*$')); await _sleep(900);
-    await _js(jsClicaTexto('^\\s*conta corrente\\s*$')); await _sleep(2500);
+    await _clicaTexto('^\\s*m[óo]dulos\\s*$'); await _sleep(900);
+    await _clicaTexto('^\\s*conta corrente\\s*$'); await _sleep(2500);
   }
-  await _js(jsClicaTexto('^\\s*d[ée]bitos vencidos e a vencer\\s*$', 'a,li,span,div,button'));
+  await _clicaTexto('^\\s*d[ée]bitos vencidos e a vencer\\s*$', 'a,li,span,div,button');
   await _sleep(2500);
   const n = await _js(JS_SITUACAO_TODOS).catch(() => 0);
   if (n) { log(`filtro "Todos" aplicado em ${n} campo(s)`); await _sleep(3000); }
@@ -384,7 +435,25 @@ async function _pastaDe(emp, v) {
 const _semConflito = (arq) => arq;
 async function _baixar(doc, opcao, arq) {
   const p = new Promise((resolve, reject) => { _baixa = { arq, resolve, reject }; setTimeout(() => { if (_baixa && _baixa.arq === arq) { _baixa = null; reject(new Error('o PDF não chegou em 45 s')); } }, 45000); });
-  const r = await _js(jsMenuLinha(doc, opcao)).catch((e) => ({ erro: e.message }));
+  // clique real no botão ☰ da linha e depois na opção; se não der, o caminho simulado
+  const achaBt = `${JS_GRADE} const g = __fc.grade(${COLS_DEB}, 'doc', ${RX_DOC}); if (!g) return null;
+    const l = g.find((x) => x.doc === ${JSON.stringify(doc)}); if (!l) return null;
+    const xDoc = l._el.getBoundingClientRect().left; const tr = l._el.closest('tr,[role=row]');
+    const c = [...(tr || document).querySelectorAll('button,a,[role=button],.dropdown-toggle,i,svg,[class*=menu],[class*=bars]')].filter((el) => {
+      if (!__fc.vis(el) || el.matches('input')) return false; const r = el.getBoundingClientRect(); const y = (r.top + r.bottom) / 2; return r.right <= xDoc && y >= l._top && y <= l._bot; })
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
+    return c ? ((c.closest && c.closest('button,a,[role=button]')) || c) : null;`;
+  let r = null;
+  const bt = await _clicaReal(achaBt, `menu do débito ${doc}`);
+  if (bt) {
+    await _sleep(900);
+    // a opção mais perto do ☰ (a barra de cima também tem um botão "Emitir DAE", que não é o da linha)
+    const achaOp = `const re = new RegExp(${JSON.stringify(opcao)}, 'i');
+      const els = [...document.querySelectorAll('a,button,li,span,div')].filter((el) => __fc.vis(el) && re.test(__fc.txt(el)));
+      const d = (el) => { const r = el.getBoundingClientRect(); return Math.hypot(r.left + r.width / 2 - ${bt.x}, r.top + r.height / 2 - ${bt.y}); };
+      els.sort((x, y) => d(x) - d(y)); return els[0] && d(els[0]) < 400 ? els[0] : null;`;
+    if (!(await _clicaReal(achaOp, 'opção do menu'))) r = { erro: 'a opção do menu não apareceu' };
+  } else r = await _js(jsMenuLinha(doc, opcao)).catch((e) => ({ erro: e.message }));
   if (r && r.erro) { _baixa = null; throw new Error(r.erro); }
   return p;
 }
