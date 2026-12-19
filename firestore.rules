@@ -23,7 +23,7 @@ service cloud.firestore {
     // "Crie a sua senha" não consegue usar a nuvem com a senha provisória)
     function ativo() {
       return logado() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) && cadastro().ativo == true
-        && cadastro().get('trocarSenha', false) != true;
+        && cadastro().get('trocarSenha', false) != true && cadastro().get('descontinuado', false) != true;
     }
     function admin() {
       return ativo() && cadastro().perfil == 'admin';
@@ -39,7 +39,7 @@ service cloud.firestore {
       allow update: if (admin()
           // Admin principal do sistema: perfil, situação e módulos não mudam (nem por outro Admin)
           && (resource.data.email != 'rafael.max17@gmail.com'
-              || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['perfil', 'ativo', 'modulos', 'email'])))
+              || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['perfil', 'ativo', 'modulos', 'email', 'descontinuado'])))
         // a própria pessoa só consegue marcar que já criou a senha dela (depois da senha provisória)
         || (logado() && request.auth.uid == uid && resource.data.ativo == true
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trocarSenha', 'senhaTrocadaEm'])

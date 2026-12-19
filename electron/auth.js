@@ -138,6 +138,7 @@ async function _cadastroDoUsuario(u) {
   return null;
 }
 
+const MSG_DESCONTINUADO = 'O FiscoCont+ foi descontinuado pela Liddera. Um novo sistema web está em desenvolvimento para a Equipe.';
 async function login(userDataDir, email, senha, onBloqueado, opcoes = {}) {
   email = _norm(email);
   const salvo = salvoLer(userDataDir);
@@ -152,6 +153,9 @@ async function login(userDataDir, email, senha, onBloqueado, opcoes = {}) {
     const cred = await _am.signInWithEmailAndPassword(_auth, email, senha);
     const cad = await _cadastroDoUsuario(cred.user);
     if (!cad) { await _am.signOut(_auth); return _falhou('Este e-mail não está cadastrado no FiscoCont+. Peça ao Admin para cadastrar você.'); }
+    // Sistema descontinuado para esta pessoa (o Admin reativa em Usuários). Vem antes do "bloqueado": descontinuar também
+    // marca ativo=false, para que versões antigas do FiscoCont+ (que não conhecem o "descontinuado") também barrem a entrada.
+    if (cad.descontinuado === true) { await _am.signOut(_auth); return { ok: false, descontinuado: true, erro: MSG_DESCONTINUADO }; }
     if (cad.ativo !== true) { await _am.signOut(_auth); if (salvo && salvo.email === email) salvoApagar(userDataDir); return _falhou('Usuário bloqueado pelo Admin.'); }
     if (!PERFIS.includes(cad.perfil)) { await _am.signOut(_auth); return _falhou('Perfil do usuário inválido. Peça ao Admin para corrigir.'); }
     _falhas = 0;
@@ -193,7 +197,10 @@ function _vigia(userDataDir, onBloqueado) {
   _unsub = onSnapshot(doc(_db, 'usuarios', _sessao.uid), (snap) => {
     if (!_sessao) return;
     const d = snap.exists() ? snap.data() : null;
-    if (!d || d.ativo !== true) {
+    if (d && d.descontinuado === true) {
+      logout();
+      if (onBloqueado) onBloqueado({ motivo: 'descontinuado', msg: MSG_DESCONTINUADO });
+    } else if (!d || d.ativo !== true) {
       const sv = salvoLer(userDataDir);
       if (sv && sv.email === _sessao.email) salvoApagar(userDataDir);
       logout();
@@ -321,7 +328,7 @@ async function listarUsuarios() {
   const out = [];
   (await getDocs(collection(_db, 'usuarios'))).forEach((d) => {
     const v = d.data() || {};
-    out.push({ uid: d.id, nome: v.nome || '', email: v.email || '', perfil: v.perfil || '', ativo: v.ativo === true,
+    out.push({ uid: d.id, nome: v.nome || '', email: v.email || '', perfil: v.perfil || '', ativo: v.ativo === true, descontinuado: v.descontinuado === true,
                modulos: Array.isArray(v.modulos) ? v.modulos : null, trocarSenha: v.trocarSenha === true,
                criadoEm: _iso(v.criadoEm), voce: d.id === _sessao.uid });
   });
@@ -351,15 +358,16 @@ async function novaSenhaProvisoria(uid) {
   return { ok: true, senha: r.senha };
 }
 
-async function alterarUsuario(uid, { ativo, perfil, nome, modulos }) {
+async function alterarUsuario(uid, { ativo, perfil, nome, modulos, descontinuado }) {
   _exigeAdmin();
-  if (uid === _sessao.uid && (ativo === false || (perfil && perfil !== 'admin')))
-    throw new Error('Você não pode bloquear nem tirar o perfil Admin de você mesmo.');
+  if (uid === _sessao.uid && (ativo === false || descontinuado === true || (perfil && perfil !== 'admin')))
+    throw new Error('Você não pode bloquear, descontinuar nem tirar o perfil Admin de você mesmo.');
   const alvo = (await _fm.getDoc(_fm.doc(_db, 'usuarios', uid))).data() || {};
-  if (_norm(alvo.email) === ADMIN_INICIAL && (typeof ativo === 'boolean' || perfil || modulos !== undefined))
+  if (_norm(alvo.email) === ADMIN_INICIAL && (typeof ativo === 'boolean' || typeof descontinuado === 'boolean' || perfil || modulos !== undefined))
     throw new Error('O Admin principal do sistema não pode ser alterado.');
   const mud = {};
   if (typeof ativo === 'boolean') mud.ativo = ativo;
+  if (typeof descontinuado === 'boolean') { mud.descontinuado = descontinuado; mud.ativo = !descontinuado; }   // ativo=false barra também as versões antigas
   if (perfil) { if (!PERFIS.includes(perfil)) throw new Error('Perfil inválido.'); mud.perfil = perfil; }
   if (nome) mud.nome = String(nome).trim();
   if (modulos === null) mud.modulos = _fm.deleteField();

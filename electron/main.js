@@ -472,11 +472,11 @@ function _sessaoPublica() {
 }
 ipcMain.handle('auth:login', async (_evt, { email, senha, salvar, usarSalva } = {}) => {
   const r = await auth.login(app.getPath('userData'), email, senha, (info) => {
-    if (info.motivo === 'bloqueado') sessionRole = null;
+    if (info.motivo === 'bloqueado' || info.motivo === 'descontinuado') sessionRole = null;
     else if (info.motivo === 'perfil') { sessionRole = info.perfil; sessionModulos = info.modulos || null; }
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('auth:mudou', info);
   }, { salvar, usarSalva });
-  if (!r.ok) return { ok: false, erro: r.erro, semInternet: !!r.semInternet, info: !!r.info };
+  if (!r.ok) return { ok: false, erro: r.erro, semInternet: !!r.semInternet, info: !!r.info, descontinuado: !!r.descontinuado };
   sessionRole = r.perfil;
   sessionModulos = r.modulos || null;
   sessionLocked = !!r.trocarSenha;     // senha provisória: nada funciona até a pessoa criar a própria senha

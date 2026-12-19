@@ -4397,6 +4397,20 @@ function _mostraLogin() {
   const ut = $('#userTag'); if (ut) ut.textContent = '';
   setTimeout(() => ($('#loginEmail').value ? $('#loginPass') : $('#loginEmail')).focus(), 50);
 }
+// Sistema descontinuado (o Admin descontinua ou reativa por usuário, em Usuários)
+function _mostraDescontinuado(msg) {
+  let m = $('#descGate');
+  if (!m) { m = document.createElement('div'); m.id = 'descGate'; m.className = 'desc-gate'; document.body.appendChild(m); }
+  m.innerHTML = `<div class="desc-card">
+      <div class="desc-ico"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4M12 17v.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></div>
+      <div class="login-title">FiscoCont<b>+</b></div>
+      <h2>Sistema descontinuado</h2>
+      <p>${_esc(msg || 'O FiscoCont+ foi descontinuado pela Liddera. Um novo sistema web está em desenvolvimento para a Equipe.')}</p>
+      <p class="desc-sub">Vocês serão avisados assim que o novo sistema estiver disponível.</p>
+      <button class="login-btn" id="descOk">Fechar o FiscoCont+</button></div>`;
+  m.hidden = false;
+  m.querySelector('#descOk').onclick = () => window.close();
+}
 let _senhaPendente = null;
 function _pedeSenhaNova(res) {
   _senhaPendente = res;
@@ -4947,6 +4961,7 @@ function bindLogin() {
     else { pass.value = ''; delete pass.dataset.salva; }
     if (res && res.semInternet) { showLicenseBlock({ status: 'semnet', codigo: '' }); }
     if (res && res.ok) _entrou(res);
+    else if (res && res.descontinuado) _mostraDescontinuado(res.erro);
     else { _loginMsg((res && res.erro) || 'Não foi possível entrar.', !!(res && res.info)); pass.focus(); }
   });
   ['#senhaNova', '#senhaConf'].forEach((id) => $(id).addEventListener('input', _senhaRegras));
@@ -4990,6 +5005,7 @@ function bindLogin() {
   });
   window.fiscocont.auth.onMudou((d) => {
     if (d.motivo === 'bloqueado') { _mostraLogin(); _loginMsg('Seu usuário foi bloqueado pelo Admin.'); }
+    else if (d.motivo === 'descontinuado') { _mostraLogin(); _mostraDescontinuado(d.msg); }
     else if (d.motivo === 'perfil') { if (SESSAO.info) SESSAO.info.perfil = d.perfil; applyRole(d.perfil, d.modulos || null); toast('O Admin mudou os seus acessos.'); }
   });
   _vigiaInatividade();
@@ -5009,13 +5025,28 @@ async function loadUsuarios() {
   const linhas = USR_LISTA.map((u) => `<tr class="${u.ativo ? '' : 'usr-off'}">
       <td><b>${_esc(u.nome)}</b>${u.voce ? ' <span class="lic-badge ativo">você</span>' : ''}<small>${_esc(u.email)}</small></td>
       <td>${sel(u)}<small>${qtdMods(u)}</small></td>
-      <td><span class="lic-badge ${u.ativo ? 'ativo' : 'bloqueado'}">${u.ativo ? 'ativo' : 'bloqueado'}</span>${u.trocarSenha ? '<small>aguardando criar a senha</small>' : ''}</td>
+      <td>${u.descontinuado ? '<span class="lic-badge desc">sistema descontinuado</span>' : `<span class="lic-badge ${u.ativo ? 'ativo' : 'bloqueado'}">${u.ativo ? 'ativo' : 'bloqueado'}</span>`}${u.trocarSenha ? '<small>aguardando criar a senha</small>' : ''}</td>
       <td class="lic-actions">
         ${u.perfil === 'admin' ? '' : `<button data-acao="modulos" data-uid="${_esc(u.uid)}">Módulos</button>`}
         ${u.voce || principal(u) ? '' : `<button data-acao="senha" data-uid="${_esc(u.uid)}">Gerar nova senha</button>`}
-        ${u.voce || principal(u) ? '' : (u.ativo ? `<button class="off" data-acao="bloquear" data-uid="${_esc(u.uid)}">Bloquear</button>` : `<button class="on" data-acao="ativar" data-uid="${_esc(u.uid)}">Ativar</button>`)}
+        ${u.voce || principal(u) ? '' : (u.descontinuado ? `<button class="on" data-acao="reativar" data-uid="${_esc(u.uid)}">Reativar sistema</button>` : `<button class="desc" data-acao="descontinuar" data-uid="${_esc(u.uid)}">Descontinuar sistema</button>`)}
+        ${u.voce || principal(u) || u.descontinuado ? '' : (u.ativo ? `<button class="off" data-acao="bloquear" data-uid="${_esc(u.uid)}">Bloquear</button>` : `<button class="on" data-acao="ativar" data-uid="${_esc(u.uid)}">Ativar</button>`)}
       </td></tr>`).join('');
-  box.innerHTML = `<table class="lic-table usr-table"><thead><tr><th>Usuário</th><th>Perfil / módulos</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${linhas}</tbody></table>`;
+  const equipe = USR_LISTA.filter((u) => !u.voce && !principal(u));
+  const nDesc = equipe.filter((u) => u.descontinuado).length;
+  const barraDesc = equipe.length ? `<div class="usr-desc-bar"><div><b>Sistema para a equipe:</b> ${nDesc === 0 ? 'liberado para todos' : nDesc === equipe.length ? 'descontinuado para todos' : `descontinuado para ${nDesc} de ${equipe.length}`}<small>Quem estiver descontinuado não entra no sistema de forma alguma (nem em versões antigas) e vê a mensagem da Liddera. Você (Admin) continua usando.</small></div>
+      <div>${nDesc < equipe.length ? '<button class="desc" id="usrDescTodos">Descontinuar para toda a equipe</button>' : ''}${nDesc ? ' <button class="on" id="usrReatTodos">Reativar para toda a equipe</button>' : ''}</div></div>` : '';
+  box.innerHTML = barraDesc + `<table class="lic-table usr-table"><thead><tr><th>Usuário</th><th>Perfil / módulos</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${linhas}</tbody></table>`;
+  const emMassa = async (desc) => {
+    const alvo = equipe.filter((u) => u.descontinuado !== desc);
+    if (desc && !confirm(`Descontinuar o sistema para ${alvo.length} pessoa(s) da equipe? Todos saem na hora e não conseguem mais entrar. Você continua usando.`)) return;
+    if (!desc && !confirm(`Reativar o sistema para ${alvo.length} pessoa(s) da equipe?`)) return;
+    let erros = 0;
+    for (const u of alvo) { const x = await window.fiscocont.usuarios.alterar(u.uid, { descontinuado: desc }); if (x.error) erros++; }
+    toast(erros ? `${alvo.length - erros} ok, ${erros} com erro.` : (desc ? 'Sistema descontinuado para toda a equipe.' : 'Sistema reativado para toda a equipe.'), !!erros);
+    loadUsuarios();
+  };
+  { const b1 = $('#usrDescTodos'); if (b1) b1.onclick = () => emMassa(true); const b2 = $('#usrReatTodos'); if (b2) b2.onclick = () => emMassa(false); }
   box.querySelectorAll('.usr-perfil').forEach((s2) => s2.addEventListener('change', async () => {
     const x = await window.fiscocont.usuarios.alterar(s2.dataset.uid, { perfil: s2.value, modulos: null });
     if (x.error) { toast(x.error, true); loadUsuarios(); return; }
@@ -5032,6 +5063,16 @@ async function loadUsuarios() {
       b.disabled = false;
       if (x.error) { toast(x.error, true); return; }
       usrMostraSenha(u.nome, u.email, x.senha, false);
+      loadUsuarios();
+      return;
+    }
+    if (a === 'descontinuar' || a === 'reativar') {
+      if (a === 'descontinuar' && !confirm(`Descontinuar o sistema para ${u.nome}? Ele sai na hora e não consegue mais entrar até você reativar.`)) return;
+      b.disabled = true;
+      const x = await window.fiscocont.usuarios.alterar(u.uid, { descontinuado: a === 'descontinuar' });
+      b.disabled = false;
+      if (x.error) { toast(x.error, true); return; }
+      toast(a === 'descontinuar' ? `Sistema descontinuado para ${u.nome}.` : `Sistema reativado para ${u.nome}.`);
       loadUsuarios();
       return;
     }
