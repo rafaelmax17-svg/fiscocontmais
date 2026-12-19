@@ -58,7 +58,7 @@
     $('#acRaiz').innerHTML = `
       <div class="ac-top"><div class="ac-tit"><img class="ac-brasao" src="img/brasao-ac.png" alt=""><div><h2>Débitos e DAE · SEFAZ-AC</h2><p>Sefaz Online do Acre · DAE e Relação Analítica salvos na pasta do cliente › Relatórios › ano › mês do vencimento</p>
         <span class="ac-autotag" title="Todos os dias às ${e((r.horarios || []).join(' e '))}"><i></i>CONSULTA AUTOMATIZADA</span></div></div>
-        <div class="ac-acts"><label class="ac-ck"><input type="checkbox" id="acMostrar" ${A.mostrar ? 'checked' : ''}> Mostrar a janela do portal</label>
+        <div class="ac-acts">${r.admin ? `<label class="ac-ck" title="Só para o Admin conferir o robô: a equipe nunca vê a tela do portal"><input type="checkbox" id="acMostrar" ${A.mostrar ? 'checked' : ''}> Mostrar a janela do portal (Admin)</label>` : ''}
           <button class="act inv-export" id="acConsultar" ${ocup || !r.configurado ? 'disabled' : ''}>Consultar débitos</button>
           <button class="act adm-go" id="acGerarTudo" ${ocup || !r.configurado || !nDeb ? 'disabled' : ''}>Gerar todos os DAEs e extratos</button></div></div>
       ${r.admin ? `<div class="ac-login">${login} <button class="act inv-export" id="acEditLogin">${r.configurado ? 'Alterar login do portal' : 'Cadastrar login do portal'}</button>

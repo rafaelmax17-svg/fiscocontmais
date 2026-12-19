@@ -406,7 +406,8 @@ async function executar(opc = {}) {
   const conhecidos = new Set();
   ((antes && antes.empresas) || []).forEach((x) => (x.debitos || []).forEach((y) => conhecidos.add(`${x.ie}|${y.doc}`)));
   try {
-    _janela(!!opc.mostrar);
+    opc.mostrar = !!opc.mostrar && _admin() && !opc.auto;      // a equipe nunca vê a tela do portal
+    _janela(opc.mostrar);
     log(`início (${opc.auto ? 'automática' : 'manual'}${opc.mostrar ? ', janela visível' : ''})`);
     await _entrar(cred);
     await _sleep(2500);
