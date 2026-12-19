@@ -131,7 +131,30 @@ async function _vai(url, ms = 45000) {
   await Promise.race([w.loadURL(url).catch((e) => log(`carregar ${url}: ${e.message}`)), _sleep(ms)]);
   await _sleep(1200);
 }
-async function _js(code) { const w = _janela(); return w.webContents.executeJavaScript(code, true); }
+// roda no quadro principal e, se não achar nada lá, nos quadros internos (o portal pode abrir telas dentro de iframes)
+async function _js(code) {
+  const w = _janela();
+  const r = await w.webContents.executeJavaScript(code, true);
+  if (r && !(typeof r === 'object' && r.erro)) return r;
+  let frames = [];
+  try { frames = w.webContents.mainFrame.framesInSubtree.filter((f) => f !== w.webContents.mainFrame); } catch (_) {}
+  for (const f of frames) {
+    try { const x = await f.executeJavaScript(code, true); if (x && !(typeof x === 'object' && x.erro)) return x; } catch (_) {}
+  }
+  return r;
+}
+// o que a tela mostra (vai para o log quando algo não abre: ajuda a ajustar o robô ao portal)
+async function _dump(rot) {
+  const code = `(() => { const t = (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ');
+    return { url: location.href.split('?')[0], tabelas: document.querySelectorAll('table').length, tr: document.querySelectorAll('tr').length,
+      linhas: document.querySelectorAll('[role=row]').length, ies: (t.match(/\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}/g) || []).length,
+      iframes: document.querySelectorAll('iframe').length, texto: t.slice(0, 900) }; })()`;
+  try {
+    const w = _janela();
+    const fr = [w.webContents.mainFrame, ...w.webContents.mainFrame.framesInSubtree.filter((f) => f !== w.webContents.mainFrame)];
+    for (const [i, f] of fr.entries()) { const d = await f.executeJavaScript(code, true).catch((e) => ({ erro: e.message })); log(`[${rot}] quadro ${i}: ${JSON.stringify(d)}`); }
+  } catch (e) { log(`[${rot}] dump: ${e.message}`); }
+}
 async function _espera(code, ms, passo = 700) {
   const ate = Date.now() + ms;
   while (Date.now() < ate) {
@@ -172,24 +195,59 @@ const jsLogin = (login, senha) => `(() => { ${JS_BASE}
   const bt = __fc.acha('^\\\\s*acessar\\\\s*$', 'button,input[type=submit],input[type=button],a');
   if (!bt) return { erro: 'não achei o botão Acessar' };
   setTimeout(() => __fc.clica(bt), 300); return { ok: true }; })()`;
-// tabela "Selecione um contribuinte": linhas com a inscrição estadual 00.000.000/000-00
-const JS_LISTA = `(() => { ${JS_BASE} const re = /^\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}$/;
-  const out = []; const vistos = new Set();
-  for (const tr of document.querySelectorAll('tr')) {
-    if (!__fc.vis(tr)) continue;
-    const tds = [...tr.querySelectorAll('td')].map((td) => __fc.txt(td));
-    const i = tds.findIndex((x) => re.test(x)); if (i < 0) continue;
-    const ie = tds[i]; if (vistos.has(ie)) continue; vistos.add(ie);
-    const cnpj = tds.find((x) => /\\d{2}\\.?\\d{3}\\.?\\d{3}\\/?\\d{4}-?\\d{2}/.test(x)) || '';
-    out.push({ ie, razao: tds[i + 1] || '', cnpj: cnpj.replace(/\\D/g, ''), situacao: tds[i + 3] || '', resto: tds.slice(i + 2).join(' | ') });
+// Grade genérica: o portal pode montar as listas com <table> ou com <div> (grade de componentes). Acha a linha de
+// cabeçalho pelos títulos das colunas e encaixa cada texto da linha na coluna pela posição na tela.
+const JS_GRADE = `
+__fc.own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\\s+/g, ' ').trim();
+__fc.folhas = () => [...document.querySelectorAll('body *')].filter((el) => !/^(SCRIPT|STYLE|OPTION|SELECT|NOSCRIPT)$/.test(el.tagName) && __fc.own(el) && __fc.vis(el))
+  .map((el) => { const c = el.closest('td,th,[role=gridcell],[role=cell],[role=columnheader]') || el; return { el, t: __fc.own(el), r: el.getBoundingClientRect(), c: c.getBoundingClientRect() }; });
+__fc.grade = (cols, chaveCol, chaveRx) => {
+  const fs = __fc.folhas();
+  const cands = fs.filter((f) => cols[chaveCol].test(f.t));
+  let melhor = null;
+  for (const h of cands) {
+    const cab = { [chaveCol]: h.c };
+    let n = 0;
+    for (const [k, rx] of Object.entries(cols)) {
+      if (k === chaveCol) continue;
+      const o = fs.find((f) => rx.test(f.t) && Math.abs(f.r.top - h.r.top) < 14);
+      if (o) { cab[k] = o.c; n++; }
+    }
+    if (!melhor || n >= melhor.n) melhor = { h, cab, n };
   }
-  return out.length ? out : null; })()`;
-const jsEscolhe = (ie) => `(() => { ${JS_BASE}
-  for (const tr of document.querySelectorAll('tr')) {
-    if (!__fc.vis(tr)) continue;
-    const td = [...tr.querySelectorAll('td')].find((x) => __fc.txt(x) === ${JSON.stringify(ie)});
-    if (td) { const a = td.querySelector('a,button,span') || td; __fc.clica(a); return true; }
-  } return null; })()`;
+  if (!melhor || melhor.n < 2) return null;
+  const { cab } = melhor; const baseY = melhor.h.c.bottom - 1;
+  const ck = cab[chaveCol];
+  const dentro = (f, r) => { const x = (f.c.left + f.c.right) / 2; return x >= r.left - 2 && x <= r.right + 2; };
+  const chaves = fs.filter((f) => f.r.top > baseY && chaveRx.test(f.t) && dentro(f, ck)).sort((a, b) => a.r.top - b.r.top);
+  const linhas = chaves.map((k, i) => {
+    const ant = chaves[i - 1]; const prox = chaves[i + 1]; const meio = (k.r.top + k.r.bottom) / 2;
+    const top = ant ? (meio + (ant.r.top + ant.r.bottom) / 2) / 2 : k.c.top - 2;
+    const bot = prox ? (meio + (prox.r.top + prox.r.bottom) / 2) / 2 : k.c.bottom + 2;
+    const o = { _el: k.el, _top: top, _bot: bot };
+    for (const f of fs) {
+      const y = (f.r.top + f.r.bottom) / 2; if (y < top || y > bot) continue;
+      for (const [c, r] of Object.entries(cab)) if (dentro(f, r)) { o[c] = o[c] ? o[c] + ' ' + f.t : f.t; break; }
+    }
+    return o;
+  });
+  return linhas;
+};
+true;`;
+const _G = (corpo) => `(() => { ${JS_BASE} ${JS_GRADE} ${corpo} })()`;
+const COLS_LISTA = `{ ie: /^inscri[çc][ãa]o estadual$/i, razao: /^raz[ãa]o social$/i, cnpj: /^cnpj$/i, situacao: /^situa[çc][ãa]o$/i, status: /^status$/i }`;
+const RX_IE = `/^\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}$/`;
+// lista "Selecione um contribuinte": linhas com a inscrição estadual 00.000.000/000-00
+const JS_LISTA = _G(`const g = __fc.grade(${COLS_LISTA}, 'ie', ${RX_IE}); if (!g || !g.length) return null;
+  const vistos = new Set(); const out = [];
+  for (const l of g) { if (vistos.has(l.ie)) continue; vistos.add(l.ie);
+    out.push({ ie: l.ie, razao: l.razao || '', cnpj: String(l.cnpj || '').replace(/\\D/g, ''), situacao: l.situacao || '', status: l.status || '' }); }
+  return out;`);
+const jsEscolhe = (ie) => _G(`const g = __fc.grade(${COLS_LISTA}, 'ie', ${RX_IE}); if (!g) return null;
+  const l = g.find((x) => x.ie === ${JSON.stringify(ie)}); if (!l) return null;
+  const el = l._el; __fc.clica(el.closest('a,button,[role=button],tr,[role=row]') && el.closest('a,button,[role=button]') || el); return true;`);
+// carregando? (spinner do portal)
+const JS_CARREGANDO = `(() => { ${JS_BASE} return [...document.querySelectorAll('.spinner,.loading,.loader,[class*=spin],[class*=carreg],[class*=loading],.fa-refresh,.fa-spinner,.fa-circle-o-notch')].some(__fc.vis) || null; })()`;
 // aviso de autorregularização: só "Lembrar depois" (nunca "Acessar Autorregularização")
 const JS_AVISO = `(() => { ${JS_BASE} const b = __fc.acha('^\\\\s*lembrar depois\\\\s*$', 'button,a'); if (b) { __fc.clica(b); return 'lembrar'; }
   const x = [...document.querySelectorAll('.modal.show .close, .modal.show [aria-label=Close], .modal.in .close')].find(__fc.vis); if (x) { __fc.clica(x); return 'fechar'; } return null; })()`;
@@ -197,34 +255,34 @@ const JS_SITUACAO_TODOS = `(() => { ${JS_BASE} let n = 0;
   for (const s of document.querySelectorAll('select')) { if (!__fc.vis(s)) continue; const o = [...s.options].find((o) => /^\\s*todos\\s*$/i.test(o.text));
     if (o && s.value !== o.value) { s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); n++; } }
   return n; })()`;
-const JS_DEBITOS = `(() => { ${JS_BASE}
-  const tab = [...document.querySelectorAll('table')].find((t) => __fc.vis(t) && /N[ºo°]\\s*Documento/i.test(t.innerText) && /Vencimento/i.test(t.innerText));
-  const vazio = /N[ãa]o encontraram-se registros|nenhum registro/i.test(document.body.innerText);
-  if (!tab) return vazio ? { linhas: [], vazio: true } : null;
-  const cab = [...tab.querySelectorAll('thead th, tr:first-child th')].map((th) => __fc.txt(th).toLowerCase());
-  const col = (rx) => cab.findIndex((c) => rx.test(c));
-  const ix = { doc: col(/documento/), proc: col(/processo/), venc: col(/vencimento/), hist: col(/hist/), princ: col(/principal/), cred: col(/cr[ée]dito/),
-    multa: col(/multa/), juros: col(/juros/), saldo: col(/saldo/), quit: col(/quitado/) };
-  const linhas = [];
-  [...tab.querySelectorAll('tbody tr')].forEach((tr, i) => {
-    const tds = [...tr.querySelectorAll('td')]; if (tds.length < 5) return;
-    const g = (k) => ix[k] >= 0 && tds[ix[k]] ? __fc.txt(tds[ix[k]]) : '';
-    if (!/\\d/.test(g('doc'))) return;
-    linhas.push({ i, doc: g('doc'), processo: g('proc'), venc: g('venc'), hist: g('hist'), principal: g('princ'), credito: g('cred'), multa: g('multa'),
-      juros: g('juros'), saldo: g('saldo'), quitado: g('quit') });
-  });
-  return { linhas, vazio: !linhas.length }; })()`;
-// abre o menu da linha (ícone ☰ da primeira coluna) e clica na opção
-const jsMenuLinha = (doc, opcao) => `(() => { ${JS_BASE}
-  const tab = [...document.querySelectorAll('table')].find((t) => __fc.vis(t) && /N[ºo°]\\s*Documento/i.test(t.innerText));
-  if (!tab) return { erro: 'tabela de débitos não está na tela' };
-  const tr = [...tab.querySelectorAll('tbody tr')].find((r) => [...r.querySelectorAll('td')].some((td) => __fc.txt(td) === ${JSON.stringify(doc)}));
-  if (!tr) return { erro: 'débito não encontrado na tabela' };
-  const td0 = tr.querySelector('td');
-  const bt = td0.querySelector('button, a, .dropdown-toggle, i, svg, span') || td0;
-  __fc.clica((bt.closest && bt.closest('button,a')) || bt);
+const COLS_DEB = `{ doc: /^n[ºo°.]*\\s*documento$/i, proc: /^processo$/i, venc: /^vencimento$/i, hist: /^hist[óo]rico$/i, princ: /^principal$/i,
+  cred: /^cr[ée]dito$/i, multa: /^multa$/i, juros: /^juros$/i, saldo: /^saldo atual$/i, quit: /^quitado\\??$/i }`;
+const RX_DOC = `/^\\d+\\/\\d{4}\\b/`;
+const JS_DEBITOS = _G(`
+  const vazio = /N[ãa]o encontraram-se registros|nenhum registro|n[ãa]o h[áa] d[ée]bitos|quantidade d[ée]bitos:?\\s*0\\b/i.test(document.body.innerText);
+  const g = __fc.grade(${COLS_DEB}, 'doc', ${RX_DOC});
+  if (!g) return vazio ? { linhas: [], vazio: true } : null;
+  const linhas = g.map((l, i) => ({ i, doc: l.doc || '', processo: l.proc || '', venc: ((l.venc || '').match(/\\d{2}\\/\\d{2}\\/\\d{4}/) || [''])[0], hist: l.hist || '',
+    principal: l.princ || '', credito: l.cred || '', multa: l.multa || '', juros: l.juros || '', saldo: l.saldo || '', quitado: l.quit || '' }));
+  if (!linhas.length && !vazio) return null;
+  return { linhas, vazio: !linhas.length };`);
+// abre o menu da linha (ícone ☰ à esquerda do Nº Documento) e clica na opção (Emitir DAE / Relação Analítica)
+const jsMenuLinha = (doc, opcao) => _G(`
+  const g = __fc.grade(${COLS_DEB}, 'doc', ${RX_DOC});
+  if (!g) return { erro: 'tabela de débitos não está na tela' };
+  const l = g.find((x) => x.doc === ${JSON.stringify(doc)});
+  if (!l) return { erro: 'débito não encontrado na tabela' };
+  const xDoc = l._el.getBoundingClientRect().left;
+  const tr = l._el.closest('tr,[role=row]');
+  const cands = [...(tr || document).querySelectorAll('button,a,[role=button],.dropdown-toggle,i,svg,[class*=menu],[class*=bars]')].filter((el) => {
+    if (!__fc.vis(el) || el.querySelector('input[type=checkbox]') || el.matches('input')) return false;
+    const r = el.getBoundingClientRect(); const y = (r.top + r.bottom) / 2; return r.right <= xDoc && y >= l._top && y <= l._bot; })
+    .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+  const bt = cands[0];
+  if (!bt) return { erro: 'não achei o botão do menu da linha' };
+  __fc.clica((bt.closest && bt.closest('button,a,[role=button]')) || bt);
   return new Promise((ok) => setTimeout(() => { const it = __fc.acha(${JSON.stringify(opcao)}, 'a,button,li,span,div');
-    ok(it && __fc.clica(it) ? { ok: true } : { erro: 'a opção do menu não apareceu' }); }, 700)); })()`;
+    ok(it && __fc.clica(it) ? { ok: true } : { erro: 'a opção do menu não apareceu' }); }, 900));`);
 
 async function _entrar(cred) {
   _prog('Entrando no Sefaz Online do Acre…');
@@ -249,10 +307,27 @@ async function _entrar(cred) {
 async function _abreLista() {
   await _js(JS_AVISO).catch(() => null);
   let l = await _js(JS_LISTA).catch(() => null);
-  if (l) return l;
-  await _js(jsClicaTexto('^\\s*(selecione um contribuinte|\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}\\s*-.*)$', 'a,button,span,div,li'));
-  l = await _espera(JS_LISTA, 15000);
-  return l;
+  if (l && l.length) return l;
+  // a lista abre ao clicar em "Selecione um contribuinte" (ou no nome da empresa já escolhida) e leva alguns segundos carregando
+  const alvos = ['^\\s*selecione um contribuinte\\s*$', '^\\s*\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}\\s*[-–].*$'];
+  for (let tent = 0; tent < 3; tent++) {
+    let clicou = null;
+    for (const rx of alvos) {
+      clicou = await _js(`(() => { ${JS_BASE} const el = __fc.acha(${JSON.stringify(rx)}, 'a,button,[role=button],li,span,div,p,h1,h2,h3,h4,h5,h6');
+        if (!el) return null; const alvo = ${tent} === 1 ? (el.closest('a,button,[role=button],li') || el.parentElement || el) : el; __fc.clica(alvo); return __fc.txt(alvo).slice(0, 60) || 'ok'; })()`).catch(() => null);
+      if (clicou) break;
+    }
+    log(`lista de contribuintes: clique ${tent + 1} (${clicou || 'não achei onde clicar'})`);
+    const ate = Date.now() + 40000;
+    while (Date.now() < ate) {
+      await _sleep(1200);
+      l = await _js(JS_LISTA).catch(() => null);
+      if (l && l.length) { log(`lista aberta: ${l.length} contribuinte(s)`); return l; }
+      if (Date.now() > ate - 25000 && !(await _js(JS_CARREGANDO).catch(() => null))) break;   // parou de carregar e nada apareceu
+    }
+  }
+  await _dump('lista');
+  return null;
 }
 async function _selecionar(emp) {
   const st = await _js(JS_ESTADO).catch(() => null);
@@ -277,7 +352,7 @@ async function _abreDebitos() {
   const n = await _js(JS_SITUACAO_TODOS).catch(() => 0);
   if (n) { log(`filtro "Todos" aplicado em ${n} campo(s)`); await _sleep(3000); }
   const r = await _espera(JS_DEBITOS, 25000, 900);
-  if (!r) { await _print('dae_ac_falha.png'); throw new Error('a tela de Débitos Vencidos e a Vencer não abriu'); }
+  if (!r) { await _print('dae_ac_falha.png'); await _dump('debitos'); throw new Error('a tela de Débitos Vencidos e a Vencer não abriu'); }
   return r.linhas;
 }
 
@@ -330,7 +405,7 @@ async function executar(opc = {}) {
     _janela(!!opc.mostrar);
     await _entrar(cred);
     const lista = await _abreLista();
-    if (!lista || !lista.length) { await _print('dae_ac_falha.png'); throw new Error('A lista de contribuintes veio vazia.'); }
+    if (!lista || !lista.length) { await _print('dae_ac_falha.png'); throw new Error('Não consegui ler a lista "Selecione um contribuinte" do portal. O passo a passo ficou em "dae_ac_log.txt" e o print em "dae_ac_falha.png", na pasta de dados do FiscoCont+: me mande os dois.'); }
     log(`${lista.length} contribuinte(s) na lista`);
     const alvo = lista.filter((e) => (!opc.ies || opc.ies.includes(e.ie)) && (!gerar || gerar.some((g) => g.ie === e.ie)));
     for (const [n, emp] of alvo.entries()) {
