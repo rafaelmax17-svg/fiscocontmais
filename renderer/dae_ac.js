@@ -32,6 +32,7 @@
     const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
     let nDeb = 0, tot = 0, venc = 0, totVenc = 0;
     emps.forEach((x) => (x.debitos || []).forEach((y) => { nDeb++; const v = num(y.saldo); tot += v; const dv = dt(y.venc); if (dv && dv < hoje) { venc++; totVenc += v; } }));
+    const ocup = A.rodando || r.auto || r.ocupado;
     const login = r.configurado
       ? `<span class="ac-ok">✓ Login do portal cadastrado</span> <small>${e(r.loginMascara)}${r.atualizadoEm ? ' · ' + e(qdo(r.atualizadoEm)) : ''}${r.atualizadoPor ? ' por ' + e(r.atualizadoPor) : ''}</small>`
       : `<span class="ac-no">O Admin ainda não cadastrou o login do portal da SEFAZ-AC.</span>`;
@@ -46,25 +47,28 @@
         const dv = dt(y.venc); const vencido = dv && dv < hoje;
         const arqs = [y.arquivos && y.arquivos.dae ? `<a href="#" data-abrir="${e(y.arquivos.dae)}">DAE</a>` : '', y.arquivos && y.arquivos.extrato ? `<a href="#" data-abrir="${e(y.arquivos.extrato)}">Extrato</a>` : ''].filter(Boolean).join(' · ');
         return `<tr class="${vencido ? 'ac-venc' : ''}"><td>${e(y.doc)}</td><td>${e(y.processo)}</td><td>${e(y.venc)}${vencido ? ' <em>vencido</em>' : ''}</td>
-          <td>${e(y.tipo)}<small>${e(y.hist)}</small></td><td class="r">${e(y.principal)}</td><td class="r"><b>${e(y.saldo)}</b></td>
+          <td>${e(y.tipo)}${y.novo ? ' <em class="ac-novo">novo</em>' : ''}<small>${e(y.hist)}</small></td><td class="r">${e(y.principal)}</td><td class="r"><b>${e(y.saldo)}</b></td>
           <td>${arqs || '—'}${y.erro ? `<small class="ac-err">${e(y.erro)}</small>` : ''}</td>
-          <td><button class="act inv-export ac-ger" data-ie="${e(x.ie)}" data-doc="${e(y.doc)}" ${A.rodando || !r.configurado ? 'disabled' : ''}>Gerar DAE e extrato</button></td></tr>`;
+          <td><button class="act inv-export ac-ger" data-ie="${e(x.ie)}" data-doc="${e(y.doc)}" ${ocup || !r.configurado ? 'disabled' : ''}>Gerar DAE e extrato</button></td></tr>`;
       }).join('');
       return `<section class="ac-emp"><div class="ac-eh"><div><b>${e(x.razao)}</b><small>IE ${e(x.ie)}${x.cnpj ? ' · CNPJ ' + e(fmtCnpj(x.cnpj)) : ''}${x.situacao ? ' · ' + e(x.situacao) : ''}</small></div>
-        <div class="ac-es">${st}${debs.length ? ` <button class="act inv-export ac-ger" data-ie="${e(x.ie)}" data-doc="*" ${A.rodando || !r.configurado ? 'disabled' : ''}>Gerar todos desta empresa</button>` : ''}</div></div>
+        <div class="ac-es">${st}${debs.length ? ` <button class="act inv-export ac-ger" data-ie="${e(x.ie)}" data-doc="*" ${ocup || !r.configurado ? 'disabled' : ''}>Gerar todos desta empresa</button>` : ''}</div></div>
         ${debs.length ? `<table><thead><tr><th>Nº Documento</th><th>Processo</th><th>Vencimento</th><th>Tipo</th><th class="r">Principal</th><th class="r">Saldo atual</th><th>Arquivos</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : ''}</section>`;
     }).join('');
     $('#acRaiz').innerHTML = `
-      <div class="ac-top"><div><h2>Débitos e DAE · SEFAZ-AC</h2><p>Sefaz Online do Acre · empresas da lista "Selecione um contribuinte" · DAE e Relação Analítica salvos na pasta do cliente › Relatórios › ano › mês do vencimento</p></div>
+      <div class="ac-top"><div class="ac-tit"><img class="ac-brasao" src="img/brasao-ac.png" alt=""><div><h2>Débitos e DAE · SEFAZ-AC</h2><p>Sefaz Online do Acre · DAE e Relação Analítica salvos na pasta do cliente › Relatórios › ano › mês do vencimento</p>
+        <span class="ac-autotag" title="Todos os dias às ${e((r.horarios || []).join(' e '))}"><i></i>CONSULTA AUTOMATIZADA</span></div></div>
         <div class="ac-acts"><label class="ac-ck"><input type="checkbox" id="acMostrar" ${A.mostrar ? 'checked' : ''}> Mostrar a janela do portal</label>
-          <button class="act inv-export" id="acConsultar" ${A.rodando || !r.configurado ? 'disabled' : ''}>Consultar débitos</button>
-          <button class="act adm-go" id="acGerarTudo" ${A.rodando || !r.configurado || !nDeb ? 'disabled' : ''}>Gerar todos os DAEs e extratos</button></div></div>
-      <div class="ac-login">${login}${r.admin ? ` <button class="act inv-export" id="acEditLogin">${r.configurado ? 'Alterar login do portal' : 'Cadastrar login do portal'}</button>` : ''}</div>${form}
+          <button class="act inv-export" id="acConsultar" ${ocup || !r.configurado ? 'disabled' : ''}>Consultar débitos</button>
+          <button class="act adm-go" id="acGerarTudo" ${ocup || !r.configurado || !nDeb ? 'disabled' : ''}>Gerar todos os DAEs e extratos</button></div></div>
+      ${r.admin ? `<div class="ac-login">${login} <button class="act inv-export" id="acEditLogin">${r.configurado ? 'Alterar login do portal' : 'Cadastrar login do portal'}</button>
+        <small class="ac-agd">Consulta automática todos os dias às ${e((r.horarios || []).join(' e '))} · próxima ${e(r.proximo || '')}</small></div>${form}`
+        : (!r.configurado ? `<div class="ac-login"><span class="ac-no">A consulta do Acre ainda não foi liberada pelo Admin.</span></div>` : '')}
       <div class="ac-prog" id="acProg" ${A.prog ? '' : 'hidden'}><i></i><span>${e(A.prog)}</span></div>
       ${d ? `<div class="ac-kp"><div><small>Empresas consultadas</small><b>${emps.length}</b></div><div><small>Débitos em aberto</small><b>${nDeb}</b></div>
         <div><small>Total em aberto</small><b>${brl(tot)}</b></div><div class="${venc ? 'ac-kv' : ''}"><small>Vencidos</small><b>${venc} · ${brl(totVenc)}</b></div></div>
-        <p class="ac-qdo">Consulta de ${e(qdo(d.quando))}${d.por ? ' por ' + e(d.por) : ''}</p>${linhasEmp}`
-        : `<div class="lic-empty">Clique em "Consultar débitos" para ler as empresas do Acre no Sefaz Online.</div>`}`;
+        <p class="ac-qdo">${d.auto ? `Consulta automática de ${e(qdo(d.quando))}` : `Consulta de ${e(qdo(d.quando))}${d.por ? ' por ' + e(d.por) : ''}`}</p>${linhasEmp}`
+        : `<div class="lic-empty">Nenhuma consulta ainda. A consulta automática roda às ${e((r.horarios || []).join(' e '))}, ou clique em "Consultar débitos".</div>`}`;
     liga();
   }
   async function rodar(opc, msg) {
@@ -100,6 +104,13 @@
     document.querySelectorAll('#drUf button').forEach((b) => b.addEventListener('click', () => trocaUf(b.dataset.uf)));
     if (Date.now() > Date.parse('2027-01-05T23:59:59')) document.querySelectorAll('#drUf .dl-novo').forEach((x) => x.remove());
     api().onProgresso((p) => { A.prog = p.fim ? '' : (p.txt || ''); const el = $('#acProg'); if (el) { el.hidden = !A.prog; el.querySelector('span').textContent = A.prog; } });
+    if (api().onAuto) api().onAuto((x) => {
+      const aberta = !$('#acRaiz').hidden;
+      if (x.inicio) { A.prog = 'Consulta automática do Acre em andamento…'; if (aberta) carregar(); return; }
+      A.prog = '';
+      if (aberta) carregar();
+      if (x.novos) toast(`Acre: ${x.novos} débito(s) novo(s) na consulta automática.`);
+    });
     api().onEmpresa((x) => {
       if (!A.est) return;
       const d = A.est.dados || (A.est.dados = { quando: new Date().toISOString(), empresas: [] });

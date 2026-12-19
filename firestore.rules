@@ -150,6 +150,10 @@ service cloud.firestore {
     match /dare/{doc} {
       allow read, write: if dareOk();
     }
+    // Débitos e DAE · SEFAZ-AC: última consulta (dae_ac/_atual), a mesma para toda a equipe.
+    match /dae_ac/{doc} {
+      allow read, write: if dareOk();
+    }
     // Recibos GIAM/SPED Fiscal (SEFIN-RO): resultado por competência e inscrição estadual.
     function giamOk() {
       return admin() || (ativo() && (

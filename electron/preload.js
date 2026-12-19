@@ -173,6 +173,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
     pasta: (arq) => ipcRenderer.invoke('daeac:pasta', arq),
     onProgresso: (cb) => { ipcRenderer.removeAllListeners('daeac:progresso'); ipcRenderer.on('daeac:progresso', (_e, d) => cb(d)); },
     onEmpresa: (cb) => { ipcRenderer.removeAllListeners('daeac:empresa'); ipcRenderer.on('daeac:empresa', (_e, d) => cb(d)); },
+    onAuto: (cb) => { ipcRenderer.removeAllListeners('daeac:auto'); ipcRenderer.on('daeac:auto', (_e, d) => cb(d)); },
   },
   dare: {
     ler: (ano) => ipcRenderer.invoke('dare:ler', ano),

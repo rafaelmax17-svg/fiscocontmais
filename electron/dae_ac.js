@@ -12,9 +12,13 @@
 //     ICMS Substituição Tributária Vcto 29-12-2026 - ELTON AC.pdf       (histórico "Antec. c/ Encer")
 //     Extrato Analitico ICMS AC DAE Vcto 29-12-2026 - ELTON AC.pdf      (um por processo e vencimento)
 //   Sem a pasta do cliente, pergunta onde salvar (uma vez por empresa).
+// • Consulta automática 2x ao dia (09:00 e 15:00, todos os dias), no primeiro FiscoCont+ aberto de quem tem o módulo: a vez
+//   de cada horário fica na nuvem (agenda_sefin/<AAAAMMDD>_<HHMM>_ac) e só um computador consulta. A consulta automática
+//   só LÊ os débitos (não gera DAE). O resultado fica na nuvem (dae_ac/_atual), e toda a equipe vê a mesma lista.
 // • Passo a passo em dae_ac_log.txt e print da tela em dae_ac_falha.png (pasta de dados do FiscoCont+) quando algo não abre.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { BrowserWindow, session } = require('electron');
 const auth = require('./auth');
@@ -27,15 +31,27 @@ const PARTICAO = 'persist:sefaz_ac';
 const MODULO = 'fiscal-dare';
 const COL_CRED = 'portais_cred';
 const DOC_CRED = 'sefaz_ac';
+const COL_DADOS = 'dae_ac';            // dae_ac/_atual: última consulta (a equipe toda vê a mesma)
+const COL_AGENDA = 'agenda_sefin';     // vez de cada horário da consulta automática
+const HORARIOS = ['09:00', '15:00'];   // consulta automática, todos os dias (hora do computador)
+const JANELA_MAX_MIN = 120;            // cada horário vale até o próximo (no máximo 2 h)
+const PRAZO_MIN = 40;                  // quem pegou a vez e não terminou nesse tempo perde a vez
 
 let D = null;            // { userData(), notificar(canal, dados), escolherPasta(nomeEmpresa) }
 let W = null;
 let _ocupado = false;
 let _baixa = null;       // { arq, resolve, reject } do próximo download
+let _auto = false;
+let _timer = null;
 const _sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const _so = (s) => String(s || '').replace(/\D/g, '');
 
-function init(deps) { D = deps; }
+function init(deps) {
+  D = deps;
+  if (_timer) clearInterval(_timer);
+  _timer = setInterval(() => { tick().catch(() => {}); }, 60 * 1000);
+  setTimeout(() => { tick().catch(() => {}); }, 45 * 1000);
+}
 function podeUsar(s = auth.sessao()) {
   if (!s) return false;
   if (s.perfil === 'admin') return true;
@@ -59,10 +75,21 @@ async function estado() {
   _exige();
   let c = null;
   try { c = await _cred(); } catch (_) {}
-  let d = null;
-  try { d = JSON.parse(fs.readFileSync(_arqDados(), 'utf-8')); } catch (_) {}
-  return { configurado: !!(c && c.login && c.senha), loginMascara: c && c.login ? String(c.login).replace(/^(\d{3})\d+(\d{2})$/, '$1.***.***-$2') : '',
-    atualizadoEm: c ? c.em || '' : '', atualizadoPor: c ? c.por || '' : '', admin: _admin(), dados: d, ocupado: _ocupado };
+  const d = await _lerDados();
+  const adm = _admin();
+  return { configurado: !!(c && c.login && c.senha), loginMascara: adm && c && c.login ? String(c.login).replace(/^(\d{3})\d+(\d{2})$/, '$1.***.***-$2') : '',
+    atualizadoEm: adm && c ? c.em || '' : '', atualizadoPor: adm && c ? c.por || '' : '', admin: adm, dados: d, ocupado: _ocupado, auto: _auto,
+    horarios: HORARIOS, proximo: proximo() };
+}
+// última consulta: na nuvem (a equipe toda vê a mesma); se a nuvem falhar, a cópia deste computador
+async function _lerDados() {
+  try { const { db, f } = _fs(); const s = await f.getDoc(f.doc(db, COL_DADOS, '_atual')); if (s.exists()) return s.data(); } catch (_) {}
+  try { return JSON.parse(fs.readFileSync(_arqDados(), 'utf-8')); } catch (_) { return null; }
+}
+async function _gravaDados(res) {
+  try { fs.writeFileSync(_arqDados(), JSON.stringify(res)); } catch (_) {}
+  try { const { db, f } = _fs(); await f.setDoc(f.doc(db, COL_DADOS, '_atual'), JSON.parse(JSON.stringify(res))); }
+  catch (e) { log(`não gravei na nuvem: ${e.message || e}`); }
 }
 async function salvarLogin({ login, senha } = {}) {
   if (!_admin()) throw new Error('Só o Admin cadastra o login do portal da SEFAZ-AC.');
@@ -287,15 +314,18 @@ async function _baixar(doc, opcao, arq) {
 // opc: { gerar: [{ ie, doc }] | null, ies: [ie] | null, mostrar: bool }
 async function executar(opc = {}) {
   _exige();
-  if (_ocupado) throw new Error('Já existe uma consulta da SEFAZ-AC em andamento.');
+  if (_ocupado) throw new Error(_auto ? 'A consulta automática da SEFAZ-AC está rodando agora. Espere terminar (alguns minutos).' : 'Já existe uma consulta da SEFAZ-AC em andamento.');
   const cred = await _cred();
   if (!cred || !cred.login || !cred.senha) throw new Error('O Admin ainda não cadastrou o login do portal da SEFAZ-AC.');
   _ocupado = true;
   try { fs.writeFileSync(_logArq(), ''); } catch (_) {}
   const gerar = Array.isArray(opc.gerar) ? opc.gerar : null;
-  let antes = null;
-  try { antes = JSON.parse(fs.readFileSync(_arqDados(), 'utf-8')); } catch (_) {}
-  const res = { quando: new Date().toISOString(), por: (auth.sessao() || {}).nome || '', empresas: [] };
+  const antes = await _lerDados();
+  const ses = auth.sessao() || {};
+  const res = { quando: new Date().toISOString(), por: opc.auto ? 'Consulta automática' : (ses.nome || ses.email || ''), auto: !!opc.auto,
+    maquina: os.hostname(), novos: 0, empresas: [] };
+  const conhecidos = new Set();
+  ((antes && antes.empresas) || []).forEach((x) => (x.debitos || []).forEach((y) => conhecidos.add(`${x.ie}|${y.doc}`)));
   try {
     _janela(!!opc.mostrar);
     await _entrar(cred);
@@ -314,6 +344,7 @@ async function executar(opc = {}) {
         log(`${emp.ie} ${emp.razao}: ${reg.debitos.length} débito(s) em aberto`);
         const ant = antes && (antes.empresas || []).find((x) => x.ie === emp.ie);
         if (ant) for (const d of reg.debitos) { const a = (ant.debitos || []).find((x) => x.doc === d.doc); if (a && a.arquivos) d.arquivos = a.arquivos; }
+        if (antes) for (const d of reg.debitos) if (!conhecidos.has(`${emp.ie}|${d.doc}`)) { d.novo = true; res.novos++; }
         if (gerar) {
           const curto = _nomeCurto(emp.razao);
           const extratoFeito = new Set();
@@ -350,7 +381,7 @@ async function executar(opc = {}) {
     if ((gerar || opc.ies) && antes && antes.empresas) {
       for (const a of antes.empresas) if (!res.empresas.some((x) => x.ie === a.ie)) res.empresas.push(a);
     }
-    fs.writeFileSync(_arqDados(), JSON.stringify(res));
+    await _gravaDados(res);
     _prog('', { fim: true });
     return { ok: true, dados: res };
   } catch (e) {
@@ -364,4 +395,75 @@ async function executar(opc = {}) {
   }
 }
 
-module.exports = { init, podeUsar, estado, salvarLogin, executar, HOST };
+// ------------------------------------------------------------------ consulta automática (2x ao dia)
+const _2 = (n) => String(n).padStart(2, '0');
+const _min = (h) => { const [hh, mm] = h.split(':').map(Number); return hh * 60 + mm; };
+function _slot(agora = new Date()) {
+  const m = agora.getHours() * 60 + agora.getMinutes();
+  const hs = HORARIOS.slice().sort((a, b) => _min(a) - _min(b));
+  for (const [i, h] of hs.entries()) {
+    const fim = Math.min(hs[i + 1] ? _min(hs[i + 1]) : Infinity, _min(h) + JANELA_MAX_MIN);
+    if (m >= _min(h) && m < fim) return { h, id: `${agora.getFullYear()}${_2(agora.getMonth() + 1)}${_2(agora.getDate())}_${h.replace(':', '')}_ac` };
+  }
+  return null;
+}
+function proximo(agora = new Date()) {
+  const m = agora.getHours() * 60 + agora.getMinutes();
+  const h = HORARIOS.find((x) => _min(x) > m);
+  return h ? `hoje às ${h}` : `amanhã às ${HORARIOS[0]}`;
+}
+async function _pegarVez(slot) {
+  const db = auth.db(); const f = auth.fsMod();
+  if (!db || !f || !f.runTransaction) return false;
+  const ref = f.doc(db, COL_AGENDA, slot.id);
+  const s = auth.sessao() || {};
+  const eu = { status: 'rodando', tipo: 'dae_ac', por: s.nome || s.email || '', maquina: os.hostname(), em: new Date().toISOString() };
+  try {
+    return await f.runTransaction(db, async (t) => {
+      const d = await t.get(ref);
+      if (d.exists()) {
+        const x = d.data();
+        if (x.status === 'ok') return false;
+        const idadeMin = (Date.now() - Date.parse(x.em || 0)) / 60000;
+        if (x.status === 'rodando' && idadeMin < PRAZO_MIN) return false;
+        if (x.status === 'erro' && idadeMin < 10) return false;
+        if ((x.tentativas || 0) >= 3) return false;
+        t.set(ref, { ...eu, tentativas: (x.tentativas || 0) + 1 });
+        return true;
+      }
+      t.set(ref, { ...eu, tentativas: 1 });
+      return true;
+    });
+  } catch (_) { return false; }
+}
+async function _marca(slot, dados) {
+  try { const db = auth.db(); const f = auth.fsMod(); await f.setDoc(f.doc(db, COL_AGENDA, slot.id), { ...dados, fimEm: new Date().toISOString() }, { merge: true }); } catch (_) {}
+}
+async function tick() {
+  if (!D || _ocupado || _auto) return;
+  const s = auth.sessao();
+  if (!s || !podeUsar(s)) return;
+  const slot = _slot();
+  if (!slot) return;
+  let c = null;
+  try { c = await _cred(); } catch (_) { return; }
+  if (!c || !c.login || !c.senha) return;
+  if (!(await _pegarVez(slot))) return;                // outro computador já fez (ou está fazendo)
+  _auto = true;
+  const res = { status: 'ok' };
+  try {
+    log(`consulta automática das ${slot.h}`);
+    try { D.notificar('daeac:auto', { inicio: true }); } catch (_) {}
+    const r = await executar({ auto: true });
+    const emps = (r.dados && r.dados.empresas) || [];
+    res.empresas = emps.length; res.novos = (r.dados && r.dados.novos) || 0; res.erros = emps.filter((x) => x.erro).length;
+    if (emps.length && res.erros === emps.length) res.status = 'erro';
+  } catch (e) { res.status = 'erro'; res.erro = String(e.message || e).slice(0, 200); }
+  finally {
+    await _marca(slot, res);
+    _auto = false;
+    try { D.notificar('daeac:auto', { fim: true, ...res }); } catch (_) {}
+  }
+}
+
+module.exports = { init, podeUsar, estado, salvarLogin, executar, proximo, HOST };
