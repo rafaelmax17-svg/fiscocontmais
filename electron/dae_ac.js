@@ -126,6 +126,7 @@ function _janela(mostrar) {
   if (mostrar) W.show(); else W.showInactive();
   W.webContents.setWindowOpenHandler(({ url }) => {
     log(`nova janela: ${String(url).split('?')[0]}`);
+    if (url && !/^about:/i.test(url)) _novaJanelaUrl = url;
     return { action: 'allow', overrideBrowserWindowOptions: { show: false, webPreferences: { partition: PARTICAO, sandbox: true, plugins: false, backgroundThrottling: false } } };
   });
   W.webContents.on('did-create-window', (cw) => { setTimeout(() => { try { if (!cw.isDestroyed()) cw.close(); } catch (_) {} }, 60000); });
@@ -472,29 +473,63 @@ async function _pastaDe(emp, v) {
 }
 // mesma guia gerada de novo: substitui o arquivo (o portal devolve o DAE atualizado)
 const _semConflito = (arq) => arq;
+// endereços dos quadros (iframes) da página e das janelas abertas pelo portal
+function _framesUrls() {
+  try { const w = _janela(); return w.webContents.mainFrame.framesInSubtree.map((f) => f.url).filter((u) => u && !/^about:|^data:|^chrome/i.test(u)); } catch (_) { return []; }
+}
+let _novaJanelaUrl = null;   // última janela aberta pelo portal (setWindowOpenHandler)
+// Emite o DAE / a Relação Analítica de um débito e salva o PDF em 'arq'.
+// O portal mostra o PDF numa janela DENTRO da página (um quadro com o "x" no canto), não como download: o robô pega o
+// endereço desse quadro e baixa o PDF com a mesma sessão. Depois recarrega a tela de débitos (fecha a janela de dentro).
 async function _baixar(doc, opcao, arq) {
-  const p = new Promise((resolve, reject) => { _baixa = { arq, resolve, reject }; setTimeout(() => { if (_baixa && _baixa.arq === arq) { _baixa = null; reject(new Error('o PDF não chegou em 45 s')); } }, 45000); });
-  // clique real no botão ☰ da linha e depois na opção; se não der, o caminho simulado
-  const achaBt = `${JS_GRADE} const g = __fc.grade(${COLS_DEB}, 'doc', ${RX_DOC}); if (!g) return null;
-    const l = g.find((x) => x.doc === ${JSON.stringify(doc)}); if (!l) return null;
-    const xDoc = l._el.getBoundingClientRect().left; const tr = l._el.closest('tr,[role=row]');
-    const c = [...(tr || document).querySelectorAll('button,a,[role=button],.dropdown-toggle,i,svg,[class*=menu],[class*=bars]')].filter((el) => {
-      if (!__fc.vis(el) || el.matches('input')) return false; const r = el.getBoundingClientRect(); const y = (r.top + r.bottom) / 2; return r.right <= xDoc && y >= l._top && y <= l._bot; })
-      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
-    return c ? ((c.closest && c.closest('button,a,[role=button]')) || c) : null;`;
-  let r = null;
-  const bt = await _clicaReal(achaBt, `menu do débito ${doc}`);
-  if (bt) {
+  const w = _janela();
+  let feito = null, falhou = null;
+  _baixa = { arq, resolve: (a) => { feito = a; }, reject: (e) => { falhou = e; } };
+  const antes = new Set(_framesUrls());
+  _novaJanelaUrl = null;
+  try {
+    // marca as opções com esse texto que JÁ estavam na tela (ex.: o botão "Emitir DAE" da barra de cima), para clicar só na do menu da linha
+    await _js(`(() => { ${JS_BASE} const re = new RegExp(${JSON.stringify(opcao)}, 'i');
+      document.querySelectorAll('a,button,li,span,div').forEach((el) => { if (__fc.vis(el) && re.test(__fc.txt(el))) el.setAttribute('data-fc-antes', '1'); }); return true; })()`).catch(() => null);
+    const achaBt = `${JS_GRADE} const g = __fc.grade(${COLS_DEB}, 'doc', ${RX_DOC}); if (!g) return null;
+      const l = g.find((x) => x.doc === ${JSON.stringify(doc)}); if (!l) return null;
+      const xDoc = l._el.getBoundingClientRect().left; const tr = l._el.closest('tr,[role=row]');
+      const c = [...(tr || document).querySelectorAll('button,a,[role=button],.dropdown-toggle,i,svg,[class*=menu],[class*=bars]')].filter((el) => {
+        if (!__fc.vis(el) || el.matches('input') || el.querySelector('input')) return false; const r = el.getBoundingClientRect(); const y = (r.top + r.bottom) / 2; return r.right <= xDoc && y >= l._top && y <= l._bot; })
+        .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
+      return c ? ((c.closest && c.closest('button,a,[role=button]')) || c) : null;`;
+    const bt = await _clicaReal(achaBt, `menu do débito ${doc}`);
+    if (!bt) throw new Error('não achei o botão do menu da linha do débito');
     await _sleep(900);
-    // a opção mais perto do ☰ (a barra de cima também tem um botão "Emitir DAE", que não é o da linha)
+    // a opção que APARECEU com o clique (a do menu da linha); entre elas, a mais perto do botão
     const achaOp = `const re = new RegExp(${JSON.stringify(opcao)}, 'i');
-      const els = [...document.querySelectorAll('a,button,li,span,div')].filter((el) => __fc.vis(el) && re.test(__fc.txt(el)));
+      const els = [...document.querySelectorAll('a,button,li,span,div')].filter((el) => __fc.vis(el) && re.test(__fc.txt(el)) && !el.closest('[data-fc-antes]') && !el.querySelector('[data-fc-antes]'));
       const d = (el) => { const r = el.getBoundingClientRect(); return Math.hypot(r.left + r.width / 2 - ${bt.x}, r.top + r.height / 2 - ${bt.y}); };
-      els.sort((x, y) => d(x) - d(y)); return els[0] && d(els[0]) < 400 ? els[0] : null;`;
-    if (!(await _clicaReal(achaOp, 'opção do menu'))) r = { erro: 'a opção do menu não apareceu' };
-  } else r = await _js(jsMenuLinha(doc, opcao)).catch((e) => ({ erro: e.message }));
-  if (r && r.erro) { _baixa = null; throw new Error(r.erro); }
-  return p;
+      els.sort((x, y) => d(x) - d(y) || __fc.txt(x).length - __fc.txt(y).length); return els[0] || null;`;
+    const op = await _clicaReal(achaOp, 'opção do menu');
+    if (!op) throw new Error('o menu da linha não abriu (a opção não apareceu)');
+    // espera o PDF: download direto, quadro novo dentro da página ou janela nova
+    const ate = Date.now() + 45000;
+    let pedido = false;
+    while (!feito && !falhou && Date.now() < ate) {
+      await _sleep(1000);
+      if (pedido) continue;
+      const novo = _framesUrls().find((u) => !antes.has(u)) || _novaJanelaUrl;
+      if (novo) {
+        pedido = true;
+        log(`PDF aberto pelo portal em ${String(novo).split('?')[0]}; baixando`);
+        try { w.webContents.downloadURL(novo); } catch (e) { falhou = e; }
+      }
+    }
+    if (falhou) throw falhou;
+    if (!feito) { log(`quadros na tela: ${JSON.stringify(_framesUrls().map((u) => u.split('?')[0]))}`); throw new Error('o PDF não chegou em 45 s'); }
+    return feito;
+  } finally {
+    if (_baixa && _baixa.arq === arq) _baixa = null;
+    if (!feito) await _print('dae_ac_falha.png').catch(() => null);
+    // fecha a janela de dentro da página recarregando a tela de débitos (deixa tudo limpo para o próximo)
+    try { await _abreDebitos(); } catch (e) { log(`recarregar os débitos: ${e.message}`); }
+  }
 }
 
 // ------------------------------------------------------------------ execução
@@ -550,7 +585,7 @@ async function executar(opc = {}) {
             const extra = contaTipo[`${d.tipo}|${v.txt}`] > 1 ? ` - Doc ${d.doc.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ')}` : '';
             const fDae = _semConflito(path.join(dir, `${d.tipo} Vcto ${v.txt}${extra} - ${curto} AC.pdf`));
             _prog(`${emp.razao} · DAE ${d.tipo} (vencimento ${d.venc})…`);
-            try { await _baixar(d.doc, '^\\s*emitir dae\\s*$', fDae); d.arquivos.dae = fDae; log(`DAE salvo: ${fDae}`); } catch (e) { d.erro = `DAE: ${e.message}`; log(`DAE ${d.doc}: ${e.message}`); await _print('dae_ac_falha.png'); }
+            try { await _baixar(d.doc, '^\\s*emitir dae\\s*$', fDae); d.arquivos.dae = fDae; log(`DAE salvo: ${fDae}`); } catch (e) { d.erro = `DAE: ${e.message}`; log(`DAE ${d.doc}: ${e.message}`); }
             await _sleep(1500);
             const kx = `${d.processo}|${v.txt}`;
             const fExt = path.join(dir, `Extrato Analitico ICMS AC DAE Vcto ${v.txt}${extratoFeito.size && !extratoFeito.has(kx) ? ' - Proc ' + d.processo.replace(/[\\/]/g, '-') : ''} - ${curto} AC.pdf`);
