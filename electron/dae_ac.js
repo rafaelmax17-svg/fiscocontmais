@@ -26,6 +26,8 @@ const pastaCliente = require('./pasta_cliente');
 
 const URL_LOGIN = 'https://sefazonline.ac.gov.br/sefazonline/app.sistemabase.login';
 const URL_CC = 'https://sefazonline.ac.gov.br/sefazonline/app.wmcontacorrente';
+const URL_PAINEL = 'https://sefazonline.ac.gov.br/sefazonline/app.dashboardsefaz';
+let _credAtual = null;   // só em memória, durante a consulta (para entrar de novo se o portal derrubar a sessão)
 const HOST = /(^|\.)sefazonline\.ac\.gov\.br$/i;
 const PARTICAO = 'persist:sefaz_ac';
 const MODULO = 'fiscal-dare';
@@ -356,7 +358,19 @@ async function _entrar(cred) {
 const JS_ACHA_SELECIONE = `const els = [...document.querySelectorAll('a,button,[role=button],li,span,div,p,h1,h2,h3,h4,h5,h6,input')].filter((x) => __fc.vis(x)
     && /^\\s*(selecione um contribuinte|\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{3}-\\d{2}\\s*[-–].*)\\s*$/i.test(__fc.txt(x) || x.placeholder || ''));
   els.sort((a, b) => __fc.txt(a).length - __fc.txt(b).length); return els[0] || null;`;
+// página de erro do portal ("Forbidden"): aparece quando a empresa escolhida não pode ser acessada com esse login
+const JS_RECUSOU = `(() => { const t = ((document.body && document.body.innerText) || '').trim(); return /^(forbidden|403\\b|acesso negado|access denied)/i.test(t) && t.length < 400 || null; })()`;
+// volta ao painel inicial do portal (sai de página de erro); se a sessão caiu, entra de novo
+async function _voltaPainel() {
+  log('voltando ao painel inicial do portal');
+  await _vai(URL_PAINEL).catch(() => null);
+  await _sleep(2500);
+  const st = await _js(JS_ESTADO).catch(() => null);
+  if (st && !st.logado && _credAtual) { log('sessão caiu: entrando de novo'); await _entrar(_credAtual); await _sleep(2000); }
+  await _aviso();
+}
 async function _abreLista() {
+  if ((await _js(JS_RECUSOU).catch(() => null)) || !(await _js(`(() => { ${JS_BASE} return !!(() => { ${JS_ACHA_SELECIONE} })(); })()`).catch(() => null))) await _voltaPainel();
   await _aviso();
   let l = await _js(JS_LISTA).catch(() => null);
   if (l && l.length) return l;
@@ -390,12 +404,23 @@ async function _selecionar(emp) {
   const l = await _abreLista();
   if (!l) throw new Error('a lista de contribuintes não abriu');
   const achaIe = `const g = __fc.grade(${COLS_LISTA}, 'ie', ${RX_IE}); const l = g && g.find((x) => x.ie === ${JSON.stringify(emp.ie)}); return l ? l._el : null;`;
-  const trocou = `(() => { const t = document.body.innerText; return t.includes(${JSON.stringify(emp.ie)} + ' -') || t.includes(${JSON.stringify(emp.ie)} + ' –') || null; })()`;
+  // trocou de empresa (o cabeçalho mostra "IE - RAZÃO") ou o portal recusou ("Forbidden")
+  const trocou = `(() => { const t = ((document.body && document.body.innerText) || '').trim();
+    if (/^(forbidden|403\\b|acesso negado|access denied)/i.test(t) && t.length < 400) return 'recusou';
+    return t.includes(${JSON.stringify(emp.ie)} + ' -') || t.includes(${JSON.stringify(emp.ie)} + ' –') || null; })()`;
+  const recusou = async () => {
+    await _print('dae_ac_falha.png');
+    await _voltaPainel();
+    throw new Error('o portal da SEFAZ-AC recusou o acesso a esta empresa com esse login ("Forbidden"). Confira no portal se a procuração do contador está ativa para ela.');
+  };
   let ok = null;
   if (await _clicaReal(`${JS_GRADE} ${achaIe}`, `empresa ${emp.ie}`)) ok = await _espera(trocou, 15000);
+  if (ok === 'recusou') await recusou();
   if (!ok) {
+    if (await _js(JS_RECUSOU).catch(() => null)) await recusou();
     if (!(await _js(jsEscolhe(emp.ie)))) throw new Error('a empresa não está na lista de contribuintes');
     ok = await _espera(trocou, 20000);
+    if (ok === 'recusou') await recusou();
   }
   if (!ok) throw new Error('o portal não trocou para a empresa');
   await _sleep(1500);
@@ -413,6 +438,7 @@ async function _abreDebitos() {
   const n = await _js(JS_SITUACAO_TODOS).catch(() => 0);
   if (n) { log(`filtro "Todos" aplicado em ${n} campo(s)`); await _sleep(3000); }
   const r = await _espera(JS_DEBITOS, 25000, 900);
+  if (!r && (await _js(JS_RECUSOU).catch(() => null))) { await _print('dae_ac_falha.png'); await _voltaPainel(); throw new Error('o portal da SEFAZ-AC recusou a tela de Débitos desta empresa com esse login ("Forbidden"). Confira no portal se a procuração do contador está ativa para ela.'); }
   if (!r) { await _print('dae_ac_falha.png'); await _dump('debitos'); throw new Error('a tela de Débitos Vencidos e a Vencer não abriu'); }
   return r.linhas;
 }
@@ -484,12 +510,13 @@ async function executar(opc = {}) {
     opc.mostrar = !!opc.mostrar && _admin() && !opc.auto;      // a equipe nunca vê a tela do portal
     _janela(opc.mostrar);
     log(`início (${opc.auto ? 'automática' : 'manual'}${opc.mostrar ? ', janela visível' : ''})`);
+    _credAtual = cred;
     await _entrar(cred);
     await _sleep(2500);
     await _dump('depois do login');
     const lista = await _abreLista();
     if (!lista || !lista.length) { await _print('dae_ac_falha.png'); throw new Error('Não consegui ler a lista "Selecione um contribuinte" do portal. O passo a passo ficou em "dae_ac_log.txt" e o print em "dae_ac_falha.png", na pasta de dados do FiscoCont+: me mande os dois.'); }
-    log(`${lista.length} contribuinte(s) na lista`);
+    log(`${lista.length} contribuinte(s) na lista: ${lista.map((e) => `${e.ie} ${e.razao} [${[e.situacao, e.status].filter(Boolean).join(' · ')}]`).join(' | ')}`);
     const alvo = lista.filter((e) => (!opc.ies || opc.ies.includes(e.ie)) && (!gerar || gerar.some((g) => g.ie === e.ie)));
     for (const [n, emp] of alvo.entries()) {
       const reg = { ...emp, debitos: [], erro: '' };
@@ -547,6 +574,7 @@ async function executar(opc = {}) {
     _prog('', { fim: true });
     throw e;
   } finally {
+    _credAtual = null;
     _ocupado = false;
     _baixa = null;
     if (W && !W.isDestroyed() && !opc.mostrar) { try { W.close(); } catch (_) {} }
