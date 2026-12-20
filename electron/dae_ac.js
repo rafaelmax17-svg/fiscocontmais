@@ -309,7 +309,8 @@ const JS_SITUACAO_TODOS = `(() => { ${JS_BASE} let n = 0;
   return n; })()`;
 const COLS_DEB = `{ doc: /^n[ºo°.]*\\s*documento$/i, proc: /^processo$/i, venc: /^vencimento$/i, hist: /^hist[óo]rico$/i, princ: /^principal$/i,
   cred: /^cr[ée]dito$/i, multa: /^multa$/i, juros: /^juros$/i, saldo: /^saldo atual$/i, quit: /^quitado\\??$/i }`;
-const RX_DOC = `/^\\d+\\/\\d{4}\\b/`;
+// nº do documento: "109511/2026 Parc:001", mas também outros formatos (parcelamento, dívida ativa: "2024000003 Parc:011")
+const RX_DOC = `/^\\d[\\d.\\/-]{2,}(\\s|$)/`;
 const JS_DEBITOS = _G(`
   const vazio = /N[ãa]o encontraram-se registros|nenhum registro|n[ãa]o h[áa] d[ée]bitos|quantidade d[ée]bitos:?\\s*0\\b/i.test(document.body.innerText);
   const g = __fc.grade(${COLS_DEB}, 'doc', ${RX_DOC});
