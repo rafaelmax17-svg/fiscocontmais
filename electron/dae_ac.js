@@ -398,9 +398,12 @@ async function _abreLista() {
   await _dump('lista');
   return null;
 }
-async function _selecionar(emp) {
+async function _selecionar(emp, tentativa = 1) {
   const st = await _js(JS_ESTADO).catch(() => null);
   if (st && st.contrib === emp.ie) return;
+  // Troca de empresa sempre a partir do painel inicial, com a página recém-carregada: trocando de dentro da Conta Corrente,
+  // o portal às vezes responde "Forbidden" (a página antiga fica desatualizada para ele), mesmo com a empresa liberada.
+  if (st && !/dashboardsefaz/i.test(st.url || '')) { await _vai(URL_PAINEL).catch(() => null); await _sleep(2000); await _aviso(); }
   const l = await _abreLista();
   if (!l) throw new Error('a lista de contribuintes não abriu');
   const achaIe = `const g = __fc.grade(${COLS_LISTA}, 'ie', ${RX_IE}); const l = g && g.find((x) => x.ie === ${JSON.stringify(emp.ie)}); return l ? l._el : null;`;
@@ -409,18 +412,22 @@ async function _selecionar(emp) {
     if (/^(forbidden|403\\b|acesso negado|access denied)/i.test(t) && t.length < 400) return 'recusou';
     return t.includes(${JSON.stringify(emp.ie)} + ' -') || t.includes(${JSON.stringify(emp.ie)} + ' –') || null; })()`;
   const recusou = async () => {
-    await _print('dae_ac_falha.png');
+    log(`${emp.ie}: o portal respondeu "Forbidden" (tentativa ${tentativa})`);
     await _voltaPainel();
-    throw new Error('o portal da SEFAZ-AC recusou o acesso a esta empresa com esse login ("Forbidden"). Confira no portal se a procuração do contador está ativa para ela.');
+    const st2 = await _js(JS_ESTADO).catch(() => null);
+    if (st2 && st2.contrib === emp.ie) { log(`${emp.ie}: empresa ficou selecionada no painel; seguindo`); return 'ok'; }
+    if (tentativa < 2) { await _selecionar(emp, tentativa + 1); return 'ok'; }
+    await _print('dae_ac_falha.png');
+    throw new Error('o portal da SEFAZ-AC recusou o acesso a esta empresa ("Forbidden") duas vezes. Tente consultar de novo; se continuar, confira se ela abre no portal com esse login.');
   };
   let ok = null;
   if (await _clicaReal(`${JS_GRADE} ${achaIe}`, `empresa ${emp.ie}`)) ok = await _espera(trocou, 15000);
-  if (ok === 'recusou') await recusou();
+  if (ok === 'recusou') ok = await recusou();
+  if (!ok && (await _js(JS_RECUSOU).catch(() => null))) ok = await recusou();
   if (!ok) {
-    if (await _js(JS_RECUSOU).catch(() => null)) await recusou();
     if (!(await _js(jsEscolhe(emp.ie)))) throw new Error('a empresa não está na lista de contribuintes');
     ok = await _espera(trocou, 20000);
-    if (ok === 'recusou') await recusou();
+    if (ok === 'recusou') ok = await recusou();
   }
   if (!ok) throw new Error('o portal não trocou para a empresa');
   await _sleep(1500);
@@ -438,7 +445,7 @@ async function _abreDebitos() {
   const n = await _js(JS_SITUACAO_TODOS).catch(() => 0);
   if (n) { log(`filtro "Todos" aplicado em ${n} campo(s)`); await _sleep(3000); }
   const r = await _espera(JS_DEBITOS, 25000, 900);
-  if (!r && (await _js(JS_RECUSOU).catch(() => null))) { await _print('dae_ac_falha.png'); await _voltaPainel(); throw new Error('o portal da SEFAZ-AC recusou a tela de Débitos desta empresa com esse login ("Forbidden"). Confira no portal se a procuração do contador está ativa para ela.'); }
+  if (!r && (await _js(JS_RECUSOU).catch(() => null))) { await _print('dae_ac_falha.png'); await _voltaPainel(); throw new Error('o portal da SEFAZ-AC recusou a tela de Débitos desta empresa ("Forbidden"). Tente consultar de novo; se continuar, confira se ela abre no portal com esse login.'); }
   if (!r) { await _print('dae_ac_falha.png'); await _dump('debitos'); throw new Error('a tela de Débitos Vencidos e a Vencer não abriu'); }
   return r.linhas;
 }
