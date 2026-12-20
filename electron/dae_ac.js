@@ -262,15 +262,21 @@ __fc.grade = (cols, chaveCol, chaveRx) => {
   const { cab } = melhor; const baseY = melhor.h.c.bottom - 1;
   const ck = cab[chaveCol];
   const dentro = (f, r) => { const x = (f.c.left + f.c.right) / 2; return x >= r.left - 2 && x <= r.right + 2; };
-  const chaves = fs.filter((f) => f.r.top > baseY && chaveRx.test(f.t) && dentro(f, ck)).sort((a, b) => a.r.top - b.r.top);
+  // só o que está dentro da própria lista/tabela (a lista do portal abre por cima do painel, e os números do painel que
+  // ficam embaixo dela não podem entrar nas colunas)
+  const cand = fs.filter((f) => f.r.top > baseY && chaveRx.test(f.t) && dentro(f, ck));
+  if (!cand.length) return [];
+  let raiz = melhor.h.el; while (raiz && !raiz.contains(cand[0].el)) raiz = raiz.parentElement;
+  const fsR = raiz ? fs.filter((f) => raiz.contains(f.el)) : fs;
+  const chaves = cand.filter((f) => !raiz || raiz.contains(f.el)).sort((a, b) => a.r.top - b.r.top);
   const linhas = chaves.map((k, i) => {
     const ant = chaves[i - 1]; const prox = chaves[i + 1]; const meio = (k.r.top + k.r.bottom) / 2;
     const top = ant ? (meio + (ant.r.top + ant.r.bottom) / 2) / 2 : k.c.top - 2;
     const bot = prox ? (meio + (prox.r.top + prox.r.bottom) / 2) / 2 : k.c.bottom + 2;
-    const o = { _el: k.el, _top: top, _bot: bot };
-    for (const f of fs) {
+    const o = { _el: k.el, _top: top, _bot: bot, [chaveCol]: k.t };
+    for (const f of fsR) {
       const y = (f.r.top + f.r.bottom) / 2; if (y < top || y > bot) continue;
-      for (const [c, r] of Object.entries(cab)) if (dentro(f, r)) { o[c] = o[c] ? o[c] + ' ' + f.t : f.t; break; }
+      for (const [c, r] of Object.entries(cab)) if (dentro(f, r)) { if (c !== chaveCol) o[c] = o[c] ? o[c] + ' ' + f.t : f.t; break; }
     }
     return o;
   });
