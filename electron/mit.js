@@ -86,6 +86,18 @@ async function dados(comp) {
     });
   } catch (_) {}
   pedidos.sort((a, b) => b.emMs - a.emMs);
+  // aviso/erro que já foi resolvido depois (ex.: "falta transmitir" e a DCTFWeb foi transmitida em seguida): marca como resolvido
+  const porCnpj = new Map(docs.map((d) => [d.cnpj, d]));
+  const feito = (p, d) => {
+    if (!d) return false;
+    if (p.tipo === 'enviar' || p.tipo === 'consultar') return ['enviado', 'sem_movimento', 'dispensado'].includes(d.sit);
+    if (p.tipo === 'transmitir') return !!(d.dctf && d.dctf.situacao === 'transmitida');
+    if (p.tipo === 'recibo') return !!(d.dctf && d.dctf.situacao === 'transmitida' && d.dctf.arquivo);
+    if (p.tipo === 'guia') return (d.guias || []).some((g) => Date.parse(g.em || '') >= (p.emMs || 0));
+    return false;
+  };
+  for (const p of pedidos) if ((p.status === 'aviso' || p.status === 'erro') && p.cnpjs.length && p.cnpjs.every((c) => feito(p, porCnpj.get(c)))) p.resolvido = true;
+  _vigiaTela(comp);
   let resp = null;
   try { const s = await f.getDoc(f.doc(db, 'mit_config', 'responsavel')); resp = s.exists() ? s.data() : null; } catch (_) {}
   let auto = { ligado: false };
@@ -237,6 +249,29 @@ async function definirPasta({ cnpj, dir, comp }) {
   let pedido = null;
   if (comp) { try { pedido = await pedir({ tipo: 'recibo', comp, cnpjs: [c] }); } catch (e) { pedido = { erro: String(e.message || e) }; } }
   return { pasta, pedido };
+}
+
+// ------------------------------------------------------------------ tela em tempo real (todos os computadores)
+// Antes só o computador do robô avisava a tela quando algo mudava; nos outros, a tela só atualizava reabrindo o módulo.
+// Agora cada computador escuta na nuvem as empresas e os pedidos da competência aberta e atualiza a tela sozinho.
+let _telaComp = '', _telaUnsubs = [], _telaTimer = null;
+function _vigiaTela(comp) {
+  if (comp === _telaComp && _telaUnsubs.length) return;
+  _telaUnsubs.forEach((u) => { try { u(); } catch (_) {} });
+  _telaUnsubs = []; _telaComp = comp;
+  let f, db;
+  try { ({ db, f } = _fs()); } catch (_) { return; }
+  const avisa = () => { clearTimeout(_telaTimer); _telaTimer = setTimeout(() => { try { D.notificar('mit:mudou', { comp }); } catch (_) {} }, 1200); };
+  const escuta = (q) => {
+    let primeira = true;
+    const u = f.onSnapshot(q, () => { if (primeira) { primeira = false; return; } avisa(); }, () => {
+      _telaUnsubs = _telaUnsubs.filter((x) => x !== u);
+      setTimeout(() => { if (_telaComp === comp) escuta(q); }, 15000);      // a escuta caiu: religa
+    });
+    _telaUnsubs.push(u);
+  };
+  escuta(f.query(f.collection(db, COL), f.where('comp', '==', comp)));
+  escuta(f.query(f.collection(db, COL_P), f.where('comp', '==', comp)));
 }
 
 // ------------------------------------------------------------------ robô (computador do Admin que fala com a Receita)
