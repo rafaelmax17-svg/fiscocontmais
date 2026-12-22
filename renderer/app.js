@@ -5627,7 +5627,7 @@ function bindCorrigirEfd() {
     overlay(true, est.xmls.length ? 'Corrigindo a EFD-Contribuições e montando os itens pelos XMLs…' : 'Corrigindo a EFD-Contribuições…');
     const res = await window.fiscocont.fiscal.efdCorrigir(est.sped, est.pva, ($('#corrEfdConta')?.value || '').trim(),
       ($('#corrEfdContaUso')?.value || '').trim(), ($('#corrEfdContaEnt')?.value || '').trim(), !!($('#corrEfdItensSem') || {}).checked,
-      !!($('#corrEfdInc0500') || {}).checked, !!($('#corrEfdInc0900') || {}).checked, est.xmls);
+      !!($('#corrEfdInc0500') || {}).checked, !!($('#corrEfdInc0900') || {}).checked, est.xmls, !!($('#corrEfdNfce918') || {}).checked);
     overlay(false);
     if (res.error) { toast(res.error, true); return; }
     $('#corrEfdVazio').hidden = true;

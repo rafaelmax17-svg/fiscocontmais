@@ -1036,6 +1036,8 @@
             <input type="checkbox" id="corrEfdInc0900"> Gerar o 0900 (entrega depois do prazo)</label>
           <label style="font-size:12px;color:var(--ink2);display:flex;align-items:center;gap:6px" title="NF-e sem nenhum item (C100 sem C170): inclui um item único sem PIS/COFINS — entrada com CST 70, saída com CST 49 (CFOP 5929 quando acoberta NFC-e). Desligado, só aponta.">
             <input type="checkbox" id="corrEfdItensSem"> Notas sem item: incluir item (entrada CST 70 · saída CST 49)</label>
+          <label style="font-size:12px;color:var(--ink2);display:flex;align-items:center;gap:6px" title="NFC-e sem registro analítico (C175) e sem XML no lote: inclui um C175 com CST 06 (alíquota zero) e a receita na natureza 918 da Tabela 4.3.13 (bebidas frias vendidas pelo varejista), sem PIS/COFINS. As NFC-e que têm XML no lote continuam montadas pelo XML.">
+            <input type="checkbox" id="corrEfdNfce918"> NFC-e sem C175 (sem XML): incluir com CST 06 · natureza 918</label>
         </div>
         <div class="fiscal-bar" style="margin-top:-4px">
           <button class="act inv-export" id="btnCorrEfdRodar" disabled style="background:#e23d4c;color:#fff;border-color:transparent">Corrigir</button>

@@ -1638,9 +1638,39 @@ def _fix_c100sem(L, acoes, pend, ctx):
                 saida_geral[p[16].strip()] += 1
     gerar = bool(ctx.get('itens_genericos'))
     incluidos = []
+    receita_918 = 0.0
+    cta06 = Counter()
+    for l in L:
+        if _reg(l) == 'C175':
+            q = _partes(l['txt'])
+            if len(q) > 16 and q[4] == '06' and q[16].strip():
+                cta06[q[16].strip()] += 1
     for f in sorted(achados, key=lambda x: -x['i']):        # de baixo para cima: incluir linhas não desloca as próximas
         k = (f['part'], f['data'], round(f['valor'], 2))
         tipo = 'saída' if f['oper'] == '1' else 'entrada'
+        if f['mod'] == '65' and ctx.get('nfce_918'):
+            # 2.6.5 (decisão do Rafael, 22/12/2026): NFC-e sem C175 e sem XML → um C175 com CST 06 (alíquota zero) e a receita no
+            # M400/M410 e M800/M810 com a natureza 918 da Tabela 4.3.13 (bebidas frias vendidas pelo varejista)
+            pc = _partes(L[f['i']]['txt'])
+            vdoc, vdesc_nf, icms = _num(pc[11]), _num(pc[13]) if len(pc) > 13 else 0.0, _num(pc[21]) if len(pc) > 21 else 0.0
+            vopr = round(vdoc + vdesc_nf, 2)
+            vdesc = round(min(vopr, vdesc_nf + icms), 2)
+            cfop = '5102' if icms > 0 else '5405'
+            cta = cta06.most_common(1)[0][0] if cta06 else ''
+            c175 = _monta(['C175', cfop, _fmt(vopr), _fmt(vdesc), '06', _fmt(vopr - vdesc), '', '', '', '0,00', '06', _fmt(vopr - vdesc), '', '', '', '0,00', cta, ''])
+            j = f['i'] + 1
+            while j < len(L) and _reg(L[j]) in ('C110', 'C111', 'C112', 'C113', 'C114', 'C115', 'C116', 'C120'):
+                j += 1
+            L.insert(j, {'n': L[f['i']]['n'], 'txt': c175, 'novo': True})
+            antes_c100 = L[f['i']]['txt']
+            if len(pc) > 26 and (_num(pc[25]) or _num(pc[26])):
+                pc[25], pc[26] = '0,00', '0,00'
+                L[f['i']]['txt'] = _monta(pc)
+            receita_918 += vopr
+            acoes.append({'cat': 'c100sem', 'tipo': 'incluido', 'linha': L[f['i']]['n'], 'registro': 'C175', 'antes': antes_c100, 'depois': c175,
+                          'motivo': f"NFC-e {f['num']} sem registro analítico e sem XML: C175 com CST 06 (alíquota zero), CFOP {cfop}, "
+                                    f"natureza 918 (bebidas frias – varejista), R$ {_brl(vopr)} — opção marcada na tela"})
+            continue
         if f['mod'] == '65':
             # NFC-e (modelo 65) não aceita C170 — o PVA recusa ("não deve ser informado para o modelo de documento do
             # Registro Pai"). O detalhe da NFC-e é o C175, com o CST real da venda: não dá para inventar, só apontar.
@@ -1689,6 +1719,11 @@ def _fix_c100sem(L, acoes, pend, ctx):
                       'motivo': f"NF-e {f['num']} ({tipo}) sem item: incluído 1 item de R$ {_brl(vl_item)} com CST {cst} (sem PIS/COFINS). {obs}"
                       + ('' if conta else ' Sem conta contábil analítica para preencher: confira.'),
                       'num': f['num'], 'tipo_op': tipo, 'cst': cst, 'cfop': cfop, 'valor': vl_item, 'conta': conta})
+    if receita_918 > 0:
+        import efd_itens_xml
+        for r400, r410, limite in (('M400', 'M410', 400), ('M800', 'M810', 800)):
+            efd_itens_xml._soma_rec(L, r400, r410, limite, '06', '918', round(receita_918, 2), acoes, cat='c100sem',
+                                    origem='das NFC-e sem C175 incluídas com CST 06 (opção marcada na tela)')
     return L
 
 
@@ -2133,10 +2168,10 @@ def ler_erros_pva(caminho):
 import efd_apuracao  # noqa: E402  (2.4.56: alíquota do regime e apuração pelos documentos)
 
 
-def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste='', conta_uso='359', conta_entrada='55', itens_genericos=False, incluir_0500=False, incluir_0900=False, xmls=None):
+def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste='', conta_uso='359', conta_entrada='55', itens_genericos=False, incluir_0500=False, incluir_0900=False, xmls=None, nfce_918=False):
     L, eol, termina = _ler(texto)
     ctx = {'pva': pva or {}, 'hoje': hoje or '', 'ajustes': [], 'mapa_n': {}, 'conta_ajuste': conta_ajuste or '',
-           'conta_uso': conta_uso or '', 'conta_entrada': conta_entrada or '', 'itens_genericos': itens_genericos,
+           'conta_uso': conta_uso or '', 'conta_entrada': conta_entrada or '', 'itens_genericos': itens_genericos, 'nfce_918': bool(nfce_918),
            'incluir_0500': incluir_0500, 'incluir_0900': incluir_0900}
     p0 = _partes(L[0]['txt']) if L and _reg(L[0]) == '0000' else []
     empresa = {'nome': p0[7] if len(p0) > 7 else '', 'cnpj': p0[8] if len(p0) > 8 else '', 'ini': p0[5] if len(p0) > 5 else '', 'fim': p0[6] if len(p0) > 6 else ''}
@@ -2651,7 +2686,7 @@ def resumo_leve(res):
             'xml': ({k: (v if not isinstance(v, list) else len(v)) for k, v in res['xml'].items()} if res.get('xml') else None)}
 
 
-def corrigir_arquivo(sped_path, pva_path=None, saida_path=None, html_path=None, json_path=None, conta_ajuste='', conta_uso='359', conta_entrada='55', itens_genericos=False, incluir_0500=False, incluir_0900=False, xmls=None):
+def corrigir_arquivo(sped_path, pva_path=None, saida_path=None, html_path=None, json_path=None, conta_ajuste='', conta_uso='359', conta_entrada='55', itens_genericos=False, incluir_0500=False, incluir_0900=False, xmls=None, nfce_918=False):
     import datetime
     import json
     import os
@@ -2663,7 +2698,7 @@ def corrigir_arquivo(sped_path, pva_path=None, saida_path=None, html_path=None, 
             pva = ler_erros_pva(pva_path)
         except Exception as ex:
             aviso_pva = f'Não consegui ler o relatório do PVA ({ex}); a correção seguiu só com o SPED.'
-    novo, res = corrigir_efd(texto, pva, os.path.basename(sped_path), datetime.date.today().strftime('%d/%m/%Y'), conta_ajuste, conta_uso, conta_entrada, itens_genericos, incluir_0500, incluir_0900, xmls)
+    novo, res = corrigir_efd(texto, pva, os.path.basename(sped_path), datetime.date.today().strftime('%d/%m/%Y'), conta_ajuste, conta_uso, conta_entrada, itens_genericos, incluir_0500, incluir_0900, xmls, nfce_918)
     if aviso_pva:
         res['avisos'].append(aviso_pva)
     if saida_path:

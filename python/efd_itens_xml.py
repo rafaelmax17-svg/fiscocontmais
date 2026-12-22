@@ -604,7 +604,7 @@ def _nfce_c175(L, info, nf, ncm_cst, cta_c175, cta_cst, a_p, a_c, tot, m400, lc2
                             + (f" · PIS R$ {ec._brl(soma_p)} · COFINS R$ {ec._brl(soma_c)}" if soma_p or soma_c else ' · sem PIS/COFINS a recolher')})
 
 
-def _soma_rec(L, r400, r410, limite, cst, nat, v, acoes):
+def _soma_rec(L, r400, r410, limite, cst, nat, v, acoes, cat='xml_itens', origem='das notas incluídas pelo XML'):
     idx = [i for i, l in enumerate(L) if ec._reg(l) == r400 and ec._partes(l['txt'])[1] == cst]
     if not idx:
         pos = next((i for i, l in enumerate(L) if ec._reg(l)[:1] == 'M' and ec._reg(l)[1:].isdigit()
@@ -613,8 +613,8 @@ def _soma_rec(L, r400, r410, limite, cst, nat, v, acoes):
             return
         L.insert(pos, {'n': None, 'txt': ec._monta([r400, cst, ec._fmt(v), '', '']), 'novo': True})
         L.insert(pos + 1, {'n': None, 'txt': ec._monta([r410, nat, ec._fmt(v), '', '']), 'novo': True})
-        acoes.append({'cat': 'xml_itens', 'tipo': 'incluido', 'linha': None, 'registro': r400, 'antes': '', 'depois': L[pos]['txt'],
-                      'motivo': f'Receita com CST {cst} (natureza {nat or "—"}) das notas incluídas pelo XML.'})
+        acoes.append({'cat': cat, 'tipo': 'incluido', 'linha': None, 'registro': r400, 'antes': '', 'depois': L[pos]['txt'],
+                      'motivo': f'Receita com CST {cst} (natureza {nat or "—"}) ' + origem + '.'})
         return
     # prefere o M400 deste CST que já tem a natureza (ou o primeiro, sem conta = como o C170 incluído)
     alvo = None
@@ -644,8 +644,8 @@ def _soma_rec(L, r400, r410, limite, cst, nat, v, acoes):
         q = ec._partes(L[j410]['txt'])
         q[2] = ec._fmt(ec._num(q[2]) + v)
         L[j410]['txt'] = ec._monta(q)
-    acoes.append({'cat': 'xml_itens', 'tipo': 'alterado', 'linha': L[i400]['n'], 'registro': r400, 'antes': antes, 'depois': L[i400]['txt'],
-                  'motivo': f'+ R$ {ec._brl(v)} de receita com CST {cst} (natureza {nat or "—"}) das notas incluídas pelo XML.'})
+    acoes.append({'cat': cat, 'tipo': 'alterado', 'linha': L[i400]['n'], 'registro': r400, 'antes': antes, 'depois': L[i400]['txt'],
+                  'motivo': f'+ R$ {ec._brl(v)} de receita com CST {cst} (natureza {nat or "—"}) ' + origem + '.'})
 
 
 def _acerta_m205(L, regime):

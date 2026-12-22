@@ -5554,7 +5554,7 @@ ipcMain.handle('fiscal:pickXmlsSaida', async () => {
   return { paths: r.filePaths };
 });
 
-ipcMain.handle('fiscal:efdCorrigir', async (_evt, spedPath, pvaPath, contaAjuste, contaUso, contaEntrada, itensSem, incluir0500, incluir0900, xmls) => {
+ipcMain.handle('fiscal:efdCorrigir', async (_evt, spedPath, pvaPath, contaAjuste, contaUso, contaEntrada, itensSem, incluir0500, incluir0900, xmls, nfce918) => {
   if (!spedPath) return { error: 'Selecione o arquivo da EFD-Contribuições.' };
   const stamp = Date.now();
   const htmlOut = path.join(os.tmpdir(), `fc_efdcorr_${stamp}.html`);
@@ -5569,6 +5569,7 @@ ipcMain.handle('fiscal:efdCorrigir', async (_evt, spedPath, pvaPath, contaAjuste
     if (itensSem) args.push('--itens-genericos');
     if (incluir0500) args.push('--incluir-0500');
     if (incluir0900) args.push('--incluir-0900');
+    if (nfce918) args.push('--nfce-06-918');
     const xmlLista = path.join(os.tmpdir(), `fc_efdcorr_${stamp}_xmls.json`);
     const listaXml = (Array.isArray(xmls) ? xmls : []).filter((x) => typeof x === 'string' && fs.existsSync(x));
     if (listaXml.length) { fs.writeFileSync(xmlLista, JSON.stringify(listaXml), 'utf-8'); args.push('--xml-lista', xmlLista); }
