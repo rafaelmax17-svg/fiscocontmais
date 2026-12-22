@@ -41,7 +41,8 @@ TITULOS = {
     'cta_m400': ('Conta sintética na receita não tributada (M400/M800)', '#9333ea'),
     'c100sem': ('Documento sem item (C100 sem C170 · NFC-e sem C175)', '#b45309'),
     'a100sem': ('Nota de serviço tomado sem item (A100 sem A170)', '#0e7490'),
-    'vlmerc': ('Valor da mercadoria do C100 menor que a soma dos itens (saída ou emissão própria)', '#2563eb'),
+    'aliq_lc224': ('Alíquota de 10% (redução linear da LC 224) gravada no item: CST 06 na venda, 73 na compra', '#b45309'),
+    'vlmerc': ('Valor da mercadoria do C100 menor que a soma dos itens/C175 (saída ou emissão própria)', '#2563eb'),
     'dev98': ('Devolução de venda com crédito e CST 98 (C170 · M105/M505 natureza 12)', '#0f766e'),
     'codrec': ('Código de receita do M205/M605 fora da tabela 4.4.1/4.4.2', '#4338ca'),
     'cst_ent': ('CST inválido em item de entrada (C170)', '#dc2626'),
@@ -763,13 +764,29 @@ def _blocos_c100(L):
 
 
 def det_vlmerc(L):
-    out = []
+    """VL_MERC do C100 menor que a soma dos itens: C170 (VL_ITEM) ou, na NFC-e, C175 (VL_OPR) — regra do PVA
+    "O valor do campo deve ser maior ou igual à soma dos valores das operações (VL_OPR) dos Registros C175" (2.6.6)."""
+    out, c175 = [], {}
+    cur = None
+    for i, l in enumerate(L):
+        r = _reg(l)
+        if r == 'C100':
+            cur = i
+        elif r == 'C175' and cur is not None:
+            c175[cur] = c175.get(cur, 0.0) + _num(_partes(l['txt'])[2])
+        elif r and r[0] != 'C':
+            cur = None
     for i, pc, its in _blocos_c100(L):
-        if (pc[1] != '1' and pc[2] != '0') or not its or pc[5] in ('02', '03', '04', '05'):   # saída ou emissão própria
+        if (pc[1] != '1' and pc[2] != '0') or pc[5] in ('02', '03', '04', '05'):   # saída ou emissão própria
             continue
-        soma = round(sum(_num(_partes(L[j]['txt'])[6]) for j in its), 2)
+        if its:
+            soma = round(sum(_num(_partes(L[j]['txt'])[6]) for j in its), 2)
+        elif i in c175:
+            soma = round(c175[i], 2)
+        else:
+            continue
         if _num(pc[15]) + 0.009 < soma:
-            out.append({'i': i, 'num': pc[7], 'soma': soma, 'merc': _num(pc[15]), 'doc': _num(pc[11])})
+            out.append({'i': i, 'num': pc[7], 'soma': soma, 'merc': _num(pc[15]), 'doc': _num(pc[11]), 'mod': pc[4]})
     return out
 
 
@@ -782,7 +799,8 @@ def _fix_vlmerc(L, acoes, pend, ctx):
         pc[15] = _fmt(f['soma'])
         L[f['i']]['txt'] = _monta(pc)
         acoes.append({'cat': 'vlmerc', 'tipo': 'alterado', 'linha': L[f['i']]['n'], 'registro': 'C100', 'antes': antes, 'depois': L[f['i']]['txt'],
-                      'motivo': f"NF-e {f['num']}: VL_MERC de R$ {_brl(f['merc'])} para R$ {_brl(f['soma'])} (soma dos itens). Total do documento mantido (R$ {_brl(f['doc'])})."})
+                      'motivo': f"{'NFC-e' if f.get('mod') == '65' else 'NF-e'} {f['num']}: VL_MERC de R$ {_brl(f['merc'])} para R$ {_brl(f['soma'])} "
+                                f"({'soma dos C175' if f.get('mod') == '65' else 'soma dos itens'}). Total do documento mantido (R$ {_brl(f['doc'])})."})
     return L
 
 
@@ -1727,6 +1745,177 @@ def _fix_c100sem(L, acoes, pend, ctx):
     return L
 
 
+# ------------------------------------------------------------------ alíquota de 10% (LC 224/2025) gravada no item (2.6.6)
+# O Domínio grava a redução linear da LC 224/2025 (10% da alíquota básica: 0,1650/0,7600 no não cumulativo, 0,0650/0,3000
+# no cumulativo) direto no item, com CST 02 na venda e CST 50 na compra. O PVA recusa: "Devem ser informadas alíquotas
+# constantes na Tabela 4.3.10 ... ou na Tabela 4.3.17" e "Para operações com direito a crédito, devem ser informadas
+# alíquotas básicas ...". Decisão do Rafael (22/12/2026): são itens de alíquota zero —
+#   • VENDA (C170 de saída e C175): CST 06, sem base, alíquota nem valor; receita no M400/M800 do CST 06 (natureza pelo NCM
+#     na Tabela 4.3.13; sem NCM, como na NFC-e, 918 — bebidas frias do varejista);
+#   • COMPRA (C170 de entrada): CST 73 (aquisição a alíquota zero), sem crédito — o CST 06 é só de saída e o PVA não
+#     aceita na entrada; a apuração do crédito (M100/M105, M500/M505) é refeita;
+#   • o valor dos 10% NÃO se perde: vai para a redução linear da LC 224 como o arquivo já faz no CST 06 — M220/M620
+#     código 11 com um M225/M625 por documento, com a mesma base que estava no item; o M210/M610 com a alíquota de 10%
+#     sai; M200/M600 e M205/M605 refeitos.
+def _aliq10(L):
+    import efd_itens_xml
+    reg = efd_itens_xml._regime(L)
+    return reg, efd_itens_xml.ALIQ_LC224[reg]
+
+
+def det_aliq_lc224(L):
+    _reg_, (ap, ac) = _aliq10(L)
+    out, oper, pai = [], None, None
+    for i, l in enumerate(L):
+        r = _reg(l)
+        if r == 'C100':
+            oper, pai = _partes(l['txt'])[1], i
+        elif r in ('C010', 'A010', 'D010', 'F010', 'C180', 'C190', 'C380', 'C400', 'C490', 'C500', 'C600'):
+            pai = None
+        elif r == 'C170' and pai is not None:
+            q = _partes(l['txt'])
+            if len(q) > 35 and (abs(_num(q[26]) - ap) < 0.00005 or abs(_num(q[32]) - ac) < 0.00005) and _num(q[26]) > 0:
+                out.append({'i': i, 'reg': 'C170', 'oper': oper, 'pai': pai})
+        elif r == 'C175' and pai is not None:
+            q = _partes(l['txt'])
+            if len(q) > 15 and (abs(_num(q[6]) - ap) < 0.00005 or abs(_num(q[12]) - ac) < 0.00005) and _num(q[6]) > 0:
+                out.append({'i': i, 'reg': 'C175', 'oper': '1', 'pai': pai})
+    return out
+
+
+def _fix_aliq_lc224(L, acoes, pend, ctx):
+    achados = det_aliq_lc224(L)
+    if not achados:
+        return L
+    import efd_itens_xml as ex
+    reg, (ap, ac) = _aliq10(L)
+    prod, est = {}, ''
+    for l in L:
+        r = _reg(l)
+        if r == '0140':
+            est = _partes(l['txt'])[3]
+        elif r == '0200':
+            p = _partes(l['txt'])
+            prod[(est, p[1])] = re.sub(r'\D', '', p[7] if len(p) > 7 else '')
+    est_de = {}
+    est = ''
+    for i, l in enumerate(L):
+        if _reg(l) in ('C010', 'A010', 'D010', 'F010'):
+            est = _partes(l['txt'])[1]
+        est_de[i] = est
+    tirados, pais = [], defaultdict(lambda: {'PIS': 0.0, 'COFINS': 0.0})
+    docs, rec_nat = defaultdict(float), defaultdict(float)
+    m02 = {'PIS': [0.0, 0.0, 0.0], 'COFINS': [0.0, 0.0, 0.0]}            # receita, base, contribuição
+    for f in achados:
+        q = _partes(L[f['i']]['txt'])
+        antes = L[f['i']]['txt']
+        pc = _partes(L[f['pai']]['txt'])
+        if f['reg'] == 'C170' and f['oper'] == '0':
+            t = _credito_do_c170(q)
+            tirados += t
+            for x in t:
+                pais[f['pai']][x['trib']] += x['valor']
+            cst_antes = q[24]
+            _zera_pis_cofins(q, '73')
+            motivo = (f"NF {pc[7]} (entrada), item {q[1]}: CST {cst_antes} com 10% da alíquota básica (redução linear da LC 224 gravada no item) — "
+                      f"item de alíquota zero → CST 73 (aquisição a alíquota zero), sem base e sem crédito.")
+        else:
+            if f['reg'] == 'C170':
+                vi, base, vp, vc, cst_antes = _num(q[6]), _num(q[25]), _num(q[29]), _num(q[35]), q[24]
+                ncm = prod.get((est_de.get(f['i'], ''), q[2]), '')
+                _zera_pis_cofins(q, '06')
+            else:
+                vi, base, vp, vc, cst_antes, ncm = _num(q[2]), _num(q[5]), _num(q[9]), _num(q[15]), q[4], ''
+                q[4] = q[10] = '06'
+                q[5] = q[11] = '0,00'
+                q[6] = q[7] = q[8] = q[12] = q[13] = q[14] = ''
+                q[9] = q[15] = '0,00'
+            nat = (ex._nat_ncm('06', ncm, pc[9]) if ncm else '') or '918'
+            rec_nat[nat] += vi
+            docs[f['pai']] += base
+            pais[f['pai']]['PIS'] += vp
+            pais[f['pai']]['COFINS'] += vc
+            for trib, v in (('PIS', vp), ('COFINS', vc)):
+                m02[trib][0] += vi
+                m02[trib][1] += base
+                m02[trib][2] += v
+            motivo = (f"{'NFC-e' if pc[4] == '65' else 'NF-e'} {pc[7]}, {f['reg']}: CST {cst_antes} com 10% da alíquota básica (redução linear da LC 224 "
+                      f"gravada no item) → CST 06 (alíquota zero), natureza {nat}, sem base, alíquota e valor. Os 10% (base R$ {_brl(base)}) "
+                      f"vão para o M225/M625 da redução linear.")
+        L[f['i']]['txt'] = _monta(q)
+        acoes.append({'cat': 'aliq_lc224', 'tipo': 'alterado', 'linha': L[f['i']]['n'], 'registro': f['reg'], 'antes': antes, 'depois': L[f['i']]['txt'], 'motivo': motivo})
+    # C100: PIS/COFINS sem o que saiu dos itens
+    for i, v in pais.items():
+        pc = _partes(L[i]['txt'])
+        antes = L[i]['txt']
+        for trib, pos in (('PIS', 25), ('COFINS', 26)):
+            if v[trib] and len(pc) > pos:
+                pc[pos] = _fmt(max(0.0, _num(pc[pos]) - v[trib]))
+        if pc != _partes(antes):
+            L[i]['txt'] = _monta(pc)
+    lista_lc = [(_partes(L[i]['txt'])[8], _partes(L[i]['txt'])[9], round(b, 2)) for i, b in docs.items() if b > 0]
+    # crédito das compras
+    L = _tira_credito(L, tirados, acoes, pend, ctx, 'aliq_lc224')
+    # sobra de arredondamento no crédito de 10% sem base (e sem nada descontado): sai
+    sobra = set()
+    for r100, al in (('M100', ap), ('M500', ac)):
+        for i, l in enumerate(L):
+            if _reg(l) != r100:
+                continue
+            q = _partes(l['txt'])
+            if abs(_num(q[4]) - al) < 0.00005 and _num(q[3]) < 0.005 and _num(q[13]) < 0.005 and _num(q[7]) < 0.10 \
+                    and not (i + 1 < len(L) and _reg(L[i + 1]) in ('M105', 'M505', 'M110', 'M510')):
+                sobra.add(i)
+                acoes.append({'cat': 'aliq_lc224', 'tipo': 'removido', 'linha': l['n'], 'registro': r100, 'antes': l['txt'], 'depois': '(registro removido)',
+                              'motivo': f'Crédito com a alíquota de 10% ficou sem base (sobra de arredondamento de R$ {_brl(_num(q[7]))}, nada descontado).'})
+    if sobra:
+        L = [l for k, l in enumerate(L) if k not in sobra]
+    # M210/M610 da alíquota de 10%: sai (ou é reduzido)
+    cc = '52' if reg == 'cum' else '02'
+    remover = set()
+    for trib, r210, al in (('PIS', 'M210', ap), ('COFINS', 'M610', ac)):
+        rv, bv, vv = (round(x, 2) for x in m02[trib])
+        if not (rv or vv):
+            continue
+        idx = [i for i, l in enumerate(L) if _reg(l) == r210 and abs(_num(_partes(l['txt'])[7]) - al) < 0.00005]
+        if not idx:
+            pend.append({'cat': 'aliq_lc224', 'linha': None, 'titulo': f'{r210} com alíquota {_fmt(al, 4)} não encontrado',
+                         'detalhe': f'Os itens corrigidos tinham R$ {_brl(vv)} de {trib}; confira a apuração no PVA.'})
+            continue
+        i = idx[0]
+        p = _partes(L[i]['txt'])
+        antes = L[i]['txt']
+        p[2] = _fmt(max(0.0, _num(p[2]) - rv))
+        p[3] = _fmt(max(0.0, _num(p[3]) - bv))
+        p[6] = _fmt(max(0.0, _num(p[6]) - bv))
+        p[10] = _fmt(max(0.0, _num(p[10]) - vv))
+        p[15] = _fmt(max(0.0, _num(p[15]) - vv))
+        filhos = i + 1 < len(L) and _reg(L[i + 1])[:2] == r210[:2] and _reg(L[i + 1])[2:] in ('11', '15', '20', '25', '30')
+        if all(_num(p[k]) < 0.005 for k in (2, 3, 10, 15)) and not filhos:
+            remover.add(i)
+            acoes.append({'cat': 'aliq_lc224', 'tipo': 'removido', 'linha': L[i]['n'], 'registro': r210, 'antes': antes, 'depois': '(registro removido)',
+                          'motivo': f'A apuração com a alíquota de 10% ({_fmt(al, 4)}) ficou sem receita: o valor passou para a redução linear (M220/M225).'})
+        else:
+            L[i]['txt'] = _monta(p)
+            acoes.append({'cat': 'aliq_lc224', 'tipo': 'alterado', 'linha': L[i]['n'], 'registro': r210, 'antes': antes, 'depois': L[i]['txt'],
+                          'motivo': f'Sem os itens corrigidos: − R$ {_brl(rv)} de receita e − R$ {_brl(vv)} de {trib}.'})
+    if remover:
+        L = [l for k, l in enumerate(L) if k not in remover]
+    # receita de alíquota zero (CST 06) por natureza
+    for nat, v in sorted(rec_nat.items()):
+        for r400, r410, limite in (('M400', 'M410', 400), ('M800', 'M810', 800)):
+            ex._soma_rec(L, r400, r410, limite, '06', nat, round(v, 2), acoes, cat='aliq_lc224', origem='dos itens que passaram para CST 06')
+    # os 10% vão para a redução linear (M220/M225 e M620/M625), documento a documento
+    lc = ex.lc224_inclui(L, lista_lc, reg, acoes, 'aliq_lc224', 'dos itens que tinham a alíquota de 10% gravada')
+    if lista_lc and not lc:
+        pend.append({'cat': 'aliq_lc224', 'linha': None, 'titulo': 'Redução linear (LC 224) não incluída',
+                     'detalhe': 'A competência é anterior a 04/2026 ou não há M210/M610 do código básico: confira se a redução linear se aplica.'})
+    for trib in ('PIS', 'COFINS'):
+        _recalc_m200(L, trib, ctx, 'Recalculado depois de passar a alíquota de 10% (LC 224) dos itens para a redução linear.')
+    ex._acerta_m205(L, reg)
+    return L
+
+
 # ------------------------------------------------------------------ 0200 do DOCSEMITEM em cada estabelecimento (2.4.32)
 # Na EFD-Contribuições o 0200 é filho do 0140: cada estabelecimento (C010) só enxerga os itens do próprio 0140. Antes o
 # cadastro ia só no último 0140 e o PVA acusava "Código do item inválido" nas notas dos outros estabelecimentos.
@@ -2184,7 +2373,7 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
         'cta_item': det_cta_item(L), 'cta_m400': det_cta_m400(L), 'c100sem': det_c100sem(L), 'a100sem': det_a100sem(L),
         'cst_ent': det_cst_ent(L), 'cta_rec': det_cta_rec(L), 'part_mun': det_part_mun(L), 'avulsa': det_avulsa(L), 'r0900': [],
         'vlmerc': det_vlmerc(L), 'extemp': det_extemp(L), 'pf': det_pf(L), 'dev98': det_dev98(L), 'codrec': det_codrec(L),
-        'aliq_regime': efd_apuracao.det_aliq_regime(L), 'apuracao': [],
+        'aliq_regime': efd_apuracao.det_aliq_regime(L), 'apuracao': [], 'aliq_lc224': det_aliq_lc224(L),
     }
     atencao = det_atencao_aliquota(L)
     n_antes = len(L)
@@ -2200,7 +2389,7 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
         antes['xml_itens'] = [None] * (len(xml_res['corrigidas']) + len(xml_res['sem_xml']) + len(xml_res['divergentes']) + len(xml_res['canceladas']))
         antes['c100sem'], antes['vlmerc'] = det_c100sem(L), det_vlmerc(L)      # o que sobrou depois dos itens pelo XML
     for fix in (_fix_extemp, _fix_cpf, _fix_c100, _fix_c175dup, _fix_mdup, _fix_msoma, _fix_codrec, _fix_natureza, _fix_dev98, _fix_m105, _fix_m410, _fix_cta,
-                _fix_0500, _fix_cta_itens, _fix_cta_m400, _fix_c100sem, _fix_0200_sem, _fix_a100sem,
+                _fix_0500, _fix_cta_itens, _fix_cta_m400, _fix_c100sem, _fix_0200_sem, _fix_a100sem, _fix_aliq_lc224,
                 _fix_vlmerc, _fix_cst_ent, _fix_cta_rec, _fix_part_mun, _fix_avulsa, _fix_pf, _fix_0900, efd_apuracao.fix_aliq_regime):
         L = fix(L, acoes, pend, ctx)
     # 2.4.56: a apuração é conferida por último, com os documentos já corrigidos (alíquota, itens pelo XML etc.)
@@ -2211,11 +2400,11 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
               'natureza': det_natureza(L), 'm410': det_m410(L), 'cta': det_cta(L), 'contadores': det_contadores(L),
               'cta_item': det_cta_item(L), 'cta_m400': det_cta_m400(L), 'c100sem': det_c100sem(L), 'a100sem': det_a100sem(L),
               'cst_ent': det_cst_ent(L), 'cta_rec': det_cta_rec(L), 'part_mun': det_part_mun(L), 'avulsa': det_avulsa(L), 'r0900': [], 'vlmerc': det_vlmerc(L), 'extemp': det_extemp(L), 'pf': det_pf(L), 'aliq_regime': efd_apuracao.det_aliq_regime(L), 'apuracao': efd_apuracao.det_apuracao(L),
-              'dev98': det_dev98(L), 'codrec': det_codrec(L)}
+              'dev98': det_dev98(L), 'codrec': det_codrec(L), 'aliq_lc224': det_aliq_lc224(L)}
     pva_cat = (pva or {}).get('por_cat', {})
     dup_total = pva_cat.get('dup')
     cats = []
-    for cid in ('xml_itens', 'aliq_regime', 'apuracao', 'cpf', 'c100', 'c175dup', 'mdup', 'msoma', 'natureza', 'm105', 'm410', 'cta', 'cta_item', 'cta_m400', 'c100sem', 'a100sem', 'vlmerc', 'dev98', 'codrec', 'cst_ent', 'cta_rec', 'part_mun', 'avulsa', 'pf', 'extemp', 'r0900', 'contadores'):
+    for cid in ('xml_itens', 'aliq_regime', 'aliq_lc224', 'apuracao', 'cpf', 'c100', 'c175dup', 'mdup', 'msoma', 'natureza', 'm105', 'm410', 'cta', 'cta_item', 'cta_m400', 'c100sem', 'a100sem', 'vlmerc', 'dev98', 'codrec', 'cst_ent', 'cta_rec', 'part_mun', 'avulsa', 'pf', 'extemp', 'r0900', 'contadores'):
         if cid == 'xml_itens' and not xml_res:
             continue
         titulo, cor = TITULOS[cid]
@@ -2237,6 +2426,13 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
         elif cid == 'natureza':
             achados = len(antes['natureza'])
             corrigidos = len([a for a in a_cat if a['tipo'] == 'alterado'])
+        elif cid == 'vlmerc':
+            achados = len(antes['vlmerc'])
+            corrigidos = len(a_cat)
+            achados = max(achados, corrigidos)        # 2.6.6: inclui as NFC-e que ganharam C175 nesta mesma correção
+        elif cid == 'aliq_lc224':
+            achados = len(antes['aliq_lc224'])
+            corrigidos = len([a for a in a_cat if a['registro'] in ('C170', 'C175')])
         elif cid == 'contadores':
             achados, corrigidos = 0, len(a_cat)
         elif cid == 'm410':
@@ -2392,6 +2588,10 @@ _EXPLICA = {
               'CST 50 nos itens (crédito da devolução de venda tributada — Leis 10.637/2002 e 10.833/2003, art. 3º, VIII) e o M105/M505 com CST 98 juntado ao CST 50 da mesma natureza. O valor do crédito não muda.'),
     'codrec': ('O código de receita do M205/M605 tem 6 dígitos (Tabelas 4.4.1 e 4.4.2) e depende do campo do M200/M600: 08 = não cumulativo, 12 = cumulativo.',
                'Campo 08: PIS 6912-01 e COFINS 5856-01. Campo 12: PIS 8109-02 e COFINS 2172-01.'),
+    'aliq_lc224': ('O Domínio gravou a redução linear da LC 224/2025 (10% da alíquota básica: 0,1650/0,7600) direto no item, com CST 02 na venda e CST 50 na compra. O PVA não aceita essa alíquota no documento.',
+                   'Os itens são de alíquota zero: na venda (C170/C175) o CST passou para 06, sem base, alíquota nem valor, e a receita foi para o M400/M800 do CST 06 (natureza pelo NCM; NFC-e sem NCM: 918). '
+                   'Na compra o CST passou para 73 (aquisição a alíquota zero), sem crédito, e o crédito (M100/M105) foi refeito. Os 10% não se perdem: foram para a redução linear da LC 224 '
+                   '(M220/M620 código 11 com um M225/M625 por documento, com a mesma base), como o arquivo já faz no CST 06; o M210/M610 com a alíquota de 10% saiu e o M200/M600 foi refeito.'),
     'vlmerc': ('Na NF-e de saída ou de emissão própria, o valor da mercadoria (VL_MERC) do C100 precisa ser maior ou igual à soma dos itens (C170).',
                'O VL_MERC passou a ser a soma dos itens. O total do documento não foi alterado.'),
     'cst_ent': ('Item de entrada só aceita CST 50 a 66, 70 a 75, 98 ou 99 (e "00" nem existe na tabela de PIS/COFINS).',

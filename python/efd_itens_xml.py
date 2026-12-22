@@ -436,51 +436,9 @@ def aplicar(L, notas, canc, ctx, acoes, pend):
             acoes.append({'cat': 'xml_itens', 'tipo': 'alterado', 'linha': L[i]['n'], 'registro': r210, 'antes': antes, 'depois': L[i]['txt'],
                           'motivo': f'Receita tributada dos itens incluídos: + R$ {ec._brl(tot[rk])} de receita, + R$ {ec._brl(tot[kv])} de contribuição.'})
     # redução linear (LC 224/2025) sobre o CST 06
-    comp = (ec._partes(L[0]['txt'])[5] if L and ec._reg(L[0]) == '0000' else '')
-    if lc224 and comp[4:] + comp[2:4] >= '202604':
-        ap, acf = ALIQ_LC224[regime]
-        for trib, r210, r220, r225, aliq, cta_pad in (('PIS', 'M210', 'M220', 'M225', ap, ''), ('COFINS', 'M610', 'M620', 'M625', acf, '')):
-            i210 = next((i for i, l in enumerate(L) if ec._reg(l) == r210 and ec._partes(l['txt'])[1] == cod_cont), None)
-            if i210 is None:
-                continue
-            # M220 código 11 dentro do grupo deste M210
-            j = i210 + 1
-            i220 = None
-            while j < len(L) and ec._reg(L[j])[:2] == r210[:2] and ec._reg(L[j])[2:] in ('11', '15', '20', '25', '30'):
-                if ec._reg(L[j]) == r220 and ec._partes(L[j]['txt'])[3] == '11':
-                    i220 = j
-                j += 1
-            ctas = Counter(ec._partes(l['txt'])[7].strip() for l in L if ec._reg(l) == r225)
-            cta = ctas.most_common(1)[0][0] if ctas else cta_pad
-            dets = [ec._monta([r225, ec._fmt(round(b * aliq / 100, 2)), '06', ec._fmt(b), ec._fmt(aliq, 3), d, f'Chave de acesso: {ch}', cta, ''])
-                    for ch, d, b in sorted(lc224, key=lambda x: (x[1][4:] + x[1][2:4] + x[1][:2], x[0]))]
-            soma = round(sum(round(b * aliq / 100, 2) for _, _, b in lc224), 2)
-            if not soma:
-                continue
-            if i220 is None:
-                fim = comp and ec._partes(L[0]['txt'])[6]
-                pos = i210 + 1
-                while pos < len(L) and ec._reg(L[pos])[:2] == r210[:2] and ec._reg(L[pos])[2:] in ('11', '15'):
-                    pos += 1
-                L.insert(pos, {'n': L[i210]['n'], 'txt': ec._monta([r220, '1', ec._fmt(soma), '11', '', 'Redução linear de benefícios fiscais - LC 224/2025', fim]), 'novo': True})
-                i220 = pos
-            else:
-                p = ec._partes(L[i220]['txt'])
-                p[2] = ec._fmt(ec._num(p[2]) + soma)
-                L[i220]['txt'] = ec._monta(p)
-            k = i220 + 1
-            while k < len(L) and ec._reg(L[k]) == r225:
-                k += 1
-            for n_, t in enumerate(dets):
-                L.insert(k + n_, {'n': L[i220]['n'], 'txt': t, 'novo': True})
-            p = ec._partes(L[i210]['txt'])
-            antes = L[i210]['txt']
-            p[11] = ec._fmt(ec._num(p[11]) + soma)
-            p[15] = ec._fmt(ec._num(p[15]) + soma)
-            L[i210]['txt'] = ec._monta(p)
-            res.setdefault('lc224', {})[trib] = soma
-            acoes.append({'cat': 'xml_itens', 'tipo': 'alterado', 'linha': L[i210]['n'], 'registro': r220, 'antes': antes, 'depois': L[i210]['txt'],
-                          'motivo': f'Redução linear da LC 224/2025 sobre a receita com CST 06 das notas incluídas: + R$ {ec._brl(soma)} ({len(dets)} detalhamento(s) {r225}).'})
+    lc = lc224_inclui(L, lc224, regime, acoes, 'xml_itens', 'das notas incluídas')
+    if lc:
+        res['lc224'] = lc
     # M400/M410 e M800/M810
     for (cst, nat), v in sorted(m400.items()):
         for r400, r410, limite in (('M400', 'M410', 400), ('M800', 'M810', 800)):
@@ -603,6 +561,59 @@ def _nfce_c175(L, info, nf, ncm_cst, cta_c175, cta_cst, a_p, a_c, tot, m400, lc2
                   'motivo': f"NFC-e {info['num']}: {len(linhas)} registro(s) analítico(s) C175 montado(s) pelo XML ({len(nf['itens'])} item(ns))"
                             + (f" · PIS R$ {ec._brl(soma_p)} · COFINS R$ {ec._brl(soma_c)}" if soma_p or soma_c else ' · sem PIS/COFINS a recolher')})
 
+
+
+def lc224_inclui(L, lc224, regime, acoes, cat='xml_itens', origem='das notas incluídas'):
+    """Redução linear da LC 224/2025 sobre a receita com CST 06: M220/M620 código 11 e um M225/M625 por documento
+    (chave, data, base), no M210/M610 do código de contribuição básico. Devolve {PIS: valor, COFINS: valor}."""
+    out = {}
+    cod_cont = '51' if regime == 'cum' else '01'
+    comp = (ec._partes(L[0]['txt'])[5] if L and ec._reg(L[0]) == '0000' else '')
+    if lc224 and comp[4:] + comp[2:4] >= '202604':
+        ap, acf = ALIQ_LC224[regime]
+        for trib, r210, r220, r225, aliq, cta_pad in (('PIS', 'M210', 'M220', 'M225', ap, ''), ('COFINS', 'M610', 'M620', 'M625', acf, '')):
+            i210 = next((i for i, l in enumerate(L) if ec._reg(l) == r210 and ec._partes(l['txt'])[1] == cod_cont), None)
+            if i210 is None:
+                continue
+            # M220 código 11 dentro do grupo deste M210
+            j = i210 + 1
+            i220 = None
+            while j < len(L) and ec._reg(L[j])[:2] == r210[:2] and ec._reg(L[j])[2:] in ('11', '15', '20', '25', '30'):
+                if ec._reg(L[j]) == r220 and ec._partes(L[j]['txt'])[3] == '11':
+                    i220 = j
+                j += 1
+            ctas = Counter(ec._partes(l['txt'])[7].strip() for l in L if ec._reg(l) == r225)
+            cta = ctas.most_common(1)[0][0] if ctas else cta_pad
+            dets = [ec._monta([r225, ec._fmt(round(b * aliq / 100, 2)), '06', ec._fmt(b), ec._fmt(aliq, 3), d, f'Chave de acesso: {ch}', cta, ''])
+                    for ch, d, b in sorted(lc224, key=lambda x: (x[1][4:] + x[1][2:4] + x[1][:2], x[0]))]
+            soma = round(sum(round(b * aliq / 100, 2) for _, _, b in lc224), 2)
+            if not soma:
+                continue
+            if i220 is None:
+                fim = comp and ec._partes(L[0]['txt'])[6]
+                pos = i210 + 1
+                while pos < len(L) and ec._reg(L[pos])[:2] == r210[:2] and ec._reg(L[pos])[2:] in ('11', '15'):
+                    pos += 1
+                L.insert(pos, {'n': L[i210]['n'], 'txt': ec._monta([r220, '1', ec._fmt(soma), '11', '', 'Redução linear de benefícios fiscais - LC 224/2025', fim]), 'novo': True})
+                i220 = pos
+            else:
+                p = ec._partes(L[i220]['txt'])
+                p[2] = ec._fmt(ec._num(p[2]) + soma)
+                L[i220]['txt'] = ec._monta(p)
+            k = i220 + 1
+            while k < len(L) and ec._reg(L[k]) == r225:
+                k += 1
+            for n_, t in enumerate(dets):
+                L.insert(k + n_, {'n': L[i220]['n'], 'txt': t, 'novo': True})
+            p = ec._partes(L[i210]['txt'])
+            antes = L[i210]['txt']
+            p[11] = ec._fmt(ec._num(p[11]) + soma)
+            p[15] = ec._fmt(ec._num(p[15]) + soma)
+            L[i210]['txt'] = ec._monta(p)
+            out[trib] = soma
+            acoes.append({'cat': cat, 'tipo': 'alterado', 'linha': L[i210]['n'], 'registro': r220, 'antes': antes, 'depois': L[i210]['txt'],
+                          'motivo': f'Redução linear da LC 224/2025 sobre a receita com CST 06 ' + origem + ': + R$ {ec._brl(soma)} ({len(dets)} detalhamento(s) {r225}).'})
+    return out
 
 def _soma_rec(L, r400, r410, limite, cst, nat, v, acoes, cat='xml_itens', origem='das notas incluídas pelo XML'):
     idx = [i for i, l in enumerate(L) if ec._reg(l) == r400 and ec._partes(l['txt'])[1] == cst]
