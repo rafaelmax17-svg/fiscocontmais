@@ -771,7 +771,7 @@ ipcMain.handle('mit:escolherEfd', async () => {
   const r = await dialog.showOpenDialog(mainWindow, { title: 'EFD-Contribuições (pode escolher várias empresas)', properties: ['openFile', 'multiSelections'], filters: [{ name: 'EFD-Contribuições', extensions: ['txt'] }] });
   return r.canceled ? { canceled: true } : { paths: r.filePaths };
 });
-ipcMain.handle('mit:importar', (_evt, arquivos) => _mit(() => mitMod.importar(arquivos)));
+ipcMain.handle('mit:importar', (_evt, arquivos, opc) => _mit(() => mitMod.importar(arquivos, opc || {})));
 ipcMain.handle('mit:salvarEmpresa', (_evt, o) => _mit(() => mitMod.salvarEmpresa(o || {})));
 ipcMain.handle('mit:pedir', (_evt, o) => _mit(() => mitMod.pedir(o || {})));
 // 2.4.60: recibo não salvo porque o nome da pasta não bate → a equipe aponta a pasta da empresa ali mesmo

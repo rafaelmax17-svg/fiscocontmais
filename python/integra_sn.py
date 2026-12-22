@@ -1030,7 +1030,8 @@ def dctf_guia_empresa(tok, cert, contratante, emp, comp, consumo):
         a, m = comp.split('-')
         rot = emp.get('rotulo') or 'DCTFWeb'
         try:
-            r['arquivo'] = _grava(pasta, f'DARF {rot} {m}-{a} - {_nome_arq(emp.get("nome") or cnpj)}.pdf', pdf)
+            suf = emp.get('sufixo') or ''                     # 2.6.8: " - Retificada" na guia depois da retificação do MIT
+            r['arquivo'] = _grava(pasta, f'DARF {rot} {m}-{a} - {_nome_arq(emp.get("nome") or cnpj)}{suf}.pdf', pdf)
         except OSError as e:
             r['aviso'] = f'Guia não gravada na pasta: {e}'[:200]
     return r
@@ -1083,7 +1084,7 @@ def mit_consultar_empresa(tok, cert, contratante, proc, emp, comp, consumo):
     return r
 
 
-def mit_enviar_empresa(tok, cert, contratante, proc, emp, comp, consumo, chk_dctf=False):
+def mit_enviar_empresa(tok, cert, contratante, proc, emp, comp, consumo, chk_dctf=False, retificar=False):
     """ENCAPURACAO314 + acompanhamento (SITUACAOENC315). Não envia se já houver apuração encerrada no período.
     chk_dctf (sem movimento): antes confere se a DCTFWeb do mês tem débito de outra origem — se tiver, não envia."""
     cnpj = re.sub(r'\D', '', emp.get('cnpj') or '')
@@ -1093,6 +1094,15 @@ def mit_enviar_empresa(tok, cert, contratante, proc, emp, comp, consumo, chk_dct
         r['msg'] = ja['msg']
         return r
     enc = [x for x in ja['apuracoes'] if x['situacao'] in (3, 4)]
+    # 2.6.8: retificação confirmada pela equipe — com apuração encerrada no período, o novo MIT é tratado pela Receita como
+    # arquivo retificador (nova apuração que, encerrada, substitui a anterior na DCTFWeb). Só não vai com encerramento em curso.
+    if retificar:
+        if any(x['situacao'] == 4 for x in ja['apuracoes']):
+            r['msg'] = 'Há um encerramento do MIT em curso neste período: espere terminar e peça a retificação de novo.'
+            return r
+        if not [x for x in ja['apuracoes'] if x['situacao'] == 3]:
+            retificar = False                                     # não há o que retificar: vai como envio normal
+        enc = []
     if enc:
         u = enc[-1]
         brl = f"{u['valor']:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
@@ -1204,7 +1214,8 @@ def processar(p):
                 except (ValueError, KeyError) as e:
                     return {'ok': True, 'token': tok, 'proc': proc, 'resultado': {'cnpj': emp.get('cnpj'), 'ok': False, 'msg': str(e)[:300]}, 'consumo': consumo}
                 try:
-                    r = mit_enviar_empresa(tok, cert, contratante, proc, emp, p['comp'], consumo, chk_dctf=chk)
+                    r = mit_enviar_empresa(tok, cert, contratante, proc, emp, p['comp'], consumo, chk_dctf=chk and not p.get('retificar'),
+                                           retificar=bool(p.get('retificar')))
                     if sem and not imediata:
                         r['comOutrosDebitos'] = True
                 except Exception as e:

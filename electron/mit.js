@@ -53,6 +53,7 @@ function _log(m) {
   _logTxt.push(l); if (_logTxt.length > 400) _logTxt = _logTxt.slice(-300);
   try { fs.appendFileSync(path.join(D.userData(), 'mit_log.txt'), l + '\n'); } catch (_) {}
 }
+const _soma = (lst) => (Array.isArray(lst) ? lst : []).reduce((s, x) => s + (Number((x && (x.valor ?? x[1])) || 0) || 0), 0);
 const _totalExtras = (ex) => _r2((ex || []).reduce((s, x) => s + (Number(x.valor) || 0), 0));
 function situacaoDe(d) {
   if (!d) return '';
@@ -94,6 +95,7 @@ async function dados(comp) {
     if (p.tipo === 'transmitir') return !!(d.dctf && d.dctf.situacao === 'transmitida');
     if (p.tipo === 'recibo') return !!(d.dctf && d.dctf.situacao === 'transmitida' && d.dctf.arquivo);
     if (p.tipo === 'guia') return (d.guias || []).some((g) => Date.parse(g.em || '') >= (p.emMs || 0));
+    if (p.tipo === 'retificar') return !!(d.mit && d.mit.retificada && !(d.retif && d.retif.pendente));
     return false;
   };
   for (const p of pedidos) if ((p.status === 'aviso' || p.status === 'erro') && p.cnpjs.length && p.cnpjs.every((c) => feito(p, porCnpj.get(c)))) p.resolvido = true;
@@ -107,14 +109,18 @@ async function dados(comp) {
 }
 
 // lê as EFD-Contribuições escolhidas e grava uma linha por empresa (a competência vem do próprio arquivo)
-async function importar(arquivos) {
+// 2.6.8: empresa que já tem MIT enviado na competência → a tela pergunta se é para retificar (opc.retificar = CNPJs
+// confirmados; opc.decidido = a pergunta já foi feita — o que não foi marcado fica como estava)
+async function importar(arquivos, opc = {}) {
   if (!podeUsar()) throw new Error('Sem acesso ao módulo MIT.');
+  const decidido = !!(opc && opc.decidido);
+  const retificar = new Set(((opc && opc.retificar) || []).map(_so));
   if (!Array.isArray(arquivos) || !arquivos.length) throw new Error('Escolha os arquivos da EFD-Contribuições.');
   const sai = path.join(os.tmpdir(), `fc_mit_${Date.now()}.json`);
   await D.runFiscal(['mit-ler', '--efd', ...arquivos, '--json', sai], sai);
   const r = JSON.parse(fs.readFileSync(sai, 'utf-8')); fs.unlink(sai, () => {});
   const { db, f } = _fs();
-  const ok = [], erros = [], comps = new Set();
+  const ok = [], erros = [], comps = new Set(), confirmar = [], iguais = [], mantidas = [], retif = [];
   for (const e of r.empresas || []) {
     if (e.erro || !e.cnpj || !e.comp) { erros.push(`${path.basename(e.arquivo || '')}: ${e.erro || 'arquivo inválido'}`); continue; }
     comps.add(e.comp);
@@ -123,16 +129,44 @@ async function importar(arquivos) {
     let trib = 0, bal = false, semFolha = false;
     try { const t = await f.getDoc(f.doc(db, COL_E, e.cnpj)); trib = t.exists() ? (t.data().tributacao || 0) : 0; bal = t.exists() ? !!t.data().balanco : false; semFolha = t.exists() ? !!t.data().semFolha : false; } catch (_) {}
     const valores = JSON.stringify([e.pis, e.cofins]);
-    const mudou = !!(ant && ant.mit && ant.mit.situacao === 3 && ant.valoresAssinatura && ant.valoresAssinatura !== valores);
+    const sitAnt = situacaoDe(ant);
+    if (sitAnt === 'em_curso') { erros.push(`${e.nome}: o MIT está em encerramento na Receita — espere terminar e anexe de novo`); continue; }
+    const jaEnviado = ['enviado', 'sem_movimento'].includes(sitAnt);
+    const igual = jaEnviado && ant.valoresAssinatura === valores;
+    let pedeRetif = false;
+    if (jaEnviado && !igual) {
+      const resumo = { cnpj: e.cnpj, nome: e.nome, comp: e.comp, arquivo: path.basename(e.arquivo || ''), retificadora: !!e.retificadora, semMovimento: sitAnt === 'sem_movimento',
+        antes: { pis: _r2(_soma(ant.pis)), cofins: _r2(_soma(ant.cofins)), total: _r2((ant.total || 0) + _totalExtras(ant.extras)) },
+        depois: { pis: _r2(_soma(e.pis)), cofins: _r2(_soma(e.cofins)), total: _r2((e.total || 0) + _totalExtras(ant.extras)) },
+        enviadoEm: (ant.mit && ant.mit.enviadoEm) || '', dctfTransmitida: !!(ant.dctf && ant.dctf.situacao === 'transmitida') };
+      if (!decidido) { confirmar.push(resumo); continue; }
+      if (!retificar.has(e.cnpj)) { mantidas.push(e.nome); continue; }
+      pedeRetif = true;
+    }
+    if (igual) iguais.push(e.nome);
+    const mudou = false;
     await f.setDoc(ref, _limpo({
       comp: e.comp, cnpj: e.cnpj, nome: e.nome, arquivo: path.basename(e.arquivo || ''), regime: e.regime, retificadora: !!e.retificadora,
       pis: e.pis, cofins: e.cofins, total: e.total, saldoPis: e.saldo_pis, saldoCofins: e.saldo_cofins,
       tributacao: (ant && ant.tributacao) || trib || e.tributacao_sugerida || 1, balanco: ant && ant.balanco !== undefined ? !!ant.balanco : bal, semFolha: ant && ant.semFolha !== undefined ? !!ant.semFolha : semFolha, extras: (ant && ant.extras) || [],
       valoresAssinatura: valores, mudouDepoisDoEnvio: mudou, importadoPor: _quem(), importadoEm: new Date().toISOString(),
+      ...(pedeRetif ? { retif: { pendente: true, por: _quem(), em: new Date().toISOString(), arquivo: path.basename(e.arquivo || ''),
+        antes: { pis: _r2(_soma(ant.pis)), cofins: _r2(_soma(ant.cofins)), total: _r2((ant.total || 0) + _totalExtras(ant.extras)), mitId: (ant.mit && ant.mit.id) || null, enviadoEm: (ant.mit && ant.mit.enviadoEm) || '' } }, ultimoErro: '' } : {}),
     }), { merge: true });
     ok.push(e.nome);
+    if (pedeRetif) retif.push({ cnpj: e.cnpj, comp: e.comp, nome: e.nome });
   }
-  return { importadas: ok.length, erros, comps: [...comps].sort(), codigos: r.codigos_irpj_csll || {} };
+  // a retificação vai para o robô (o computador que fala com a Receita), como o envio
+  let retifPedidas = 0;
+  const porComp = {};
+  for (const x of retif) (porComp[x.comp] = porComp[x.comp] || []).push(x.cnpj);
+  for (const [comp, cnpjs] of Object.entries(porComp)) {
+    try { await pedir({ tipo: 'retificar', comp, cnpjs }); retifPedidas += cnpjs.length; } catch (er) {
+      erros.push(`retificação não pedida: ${er.message || er}`);
+      for (const c of cnpjs) await f.setDoc(f.doc(db, COL, `${comp}_${c}`), { ultimoErro: `Retificação do MIT não pedida: ${String(er.message || er).slice(0, 200)}` }, { merge: true }).catch(() => {});
+    }
+  }
+  return { importadas: ok.length, erros, comps: [...comps].sort(), codigos: r.codigos_irpj_csll || {}, confirmar, iguais, mantidas, retificar: retifPedidas };
 }
 
 async function salvarEmpresa({ comp, cnpj, tributacao, extras, balanco, semFolha } = {}) {
@@ -183,7 +217,7 @@ async function configAuto(ligado) {
 
 async function pedir({ tipo, comp, cnpjs, semMovimento, confirmado, data } = {}) {
   if (!podeUsar()) throw new Error('Sem acesso ao módulo MIT.');
-  if (!['consultar', 'enviar', 'guia', 'transmitir', 'recibo'].includes(tipo)) throw new Error('Pedido inválido.');
+  if (!['consultar', 'enviar', 'guia', 'transmitir', 'recibo', 'retificar'].includes(tipo)) throw new Error('Pedido inválido.');
   if (!_comp(comp)) throw new Error('Competência inválida.');
   const robo = await _estadoRobo();
   if (!robo.ativo) throw new Error('O envio pela Receita ainda não foi configurado pelo Admin.');
@@ -204,6 +238,13 @@ async function pedir({ tipo, comp, cnpjs, semMovimento, confirmado, data } = {})
     }
     if (semMov.length) extra.semMov = semMov;
     if (semMovimento && lista.length === 1 && semMov.length === 1) extra.semMovimento = true;
+    try { const a = await f.getDoc(f.doc(db, 'mit_config', 'automatico')); if (a.exists() && a.data().ligado) extra.auto = true; } catch (_) {}
+  }
+  if (tipo === 'retificar') {
+    for (const c of lista) {
+      const s = await f.getDoc(f.doc(db, COL, `${comp}_${c}`)); const d = s.exists() ? s.data() : null;
+      if (!d || !(d.retif && d.retif.pendente)) throw new Error('Retificação não confirmada para esta empresa.');
+    }
     try { const a = await f.getDoc(f.doc(db, 'mit_config', 'automatico')); if (a.exists() && a.data().ligado) extra.auto = true; } catch (_) {}
   }
   if (tipo === 'transmitir') {
@@ -402,6 +443,13 @@ async function _autoPasso(ref, d) {
       if (t >= 15) { _log(`automático ${d.nome}: a DCTFWeb não apareceu na Receita em 15 minutos`); return grava({ pendente: false, etapa: 'erro', msg: 'a DCTFWeb não apareceu na Receita em 15 minutos — gere a guia e transmita pelos botões' }); }
       return grava({ tent: t, proxMs: Date.now() + 60 * 1000, msg: 'aguardando a DCTFWeb na Receita' });
     }
+    // 2.6.8: logo depois da retificação a Receita ainda pode mostrar a DCTFWeb anterior (transmitida, com os débitos antigos):
+    // espera a nova apuração chegar (a DCTFWeb volta a ficar em andamento) para não baixar o recibo antigo nem gerar guia velha
+    if (a.retif && dctf.situacao === 'transmitida') {
+      const t = (a.tent || 0) + 1;
+      if (t >= 15) return grava({ pendente: false, etapa: 'erro', msg: 'retificação: depois de 15 minutos a DCTFWeb ainda aparece transmitida com os débitos anteriores — confira no e-CAC' });
+      return grava({ tent: t, proxMs: Date.now() + 60 * 1000, msg: 'retificação: aguardando a Receita levar o MIT novo para a DCTFWeb' });
+    }
     await f.setDoc(ref, _limpo({ dctf: { ...(d.dctf || {}), ...dctf } }), { merge: true });
     if (dctf.situacao === 'transmitida') return grava({ etapa: 'recibo', tent: 0, proxMs: Date.now(), msg: 'baixando o recibo' });
     return grava({ etapa: 'transmitir', tent: 0, proxMs: Date.now(), msg: 'transmitindo a DCTFWeb' });
@@ -486,7 +534,7 @@ async function _atender(p) {
   let fim;
   try {
     fim = p.tipo === 'enviar' ? await _enviar(p) : p.tipo === 'guia' ? await _guia(p) : p.tipo === 'transmitir' ? await _transmitir(p)
-      : p.tipo === 'recibo' ? await _recibo(p) : await _consultar(p);
+      : p.tipo === 'recibo' ? await _recibo(p) : p.tipo === 'retificar' ? await _retificar(p) : await _consultar(p);
   } catch (e) {
     fim = { status: 'erro', msg: String(e.message || e).slice(0, 300) };
   }
@@ -574,6 +622,46 @@ async function _enviar(p) {
   return { status: 'feito', msg: `${ok.length} MIT enviado(s)${p.auto ? ' · guia e DCTFWeb seguem no automático' : ''}${erros.length ? ` · ${erros.length} com problema: ${erros.join(' · ')}` : ''}`.slice(0, 400) };
 }
 
+// 2.6.8: retificação do MIT — a EFD-Contribuições retificadora foi anexada e a equipe confirmou. O novo MIT vai para a
+// Receita como arquivo retificador: vira uma nova apuração que, encerrada, substitui a anterior na DCTFWeb (Manual do MIT).
+// Depois: DCTFWeb transmitida de novo (retificadora) → recibo novo (sem apagar o anterior) → guia nova "- Retificada".
+async function _retificar(p) {
+  const { f } = _fs();
+  const ok = [], erros = [];
+  for (const cnpj of p.cnpjs || []) {
+    const { ref, d } = await _doc(p.comp, cnpj);
+    if (!d) { erros.push(`${cnpj}: não importada`); continue; }
+    if (!(d.retif && d.retif.pendente)) { erros.push(`${d.nome}: retificação não confirmada`); continue; }
+    const sem = (d.total || 0) + _totalExtras(d.extras) <= 0;
+    const empresa = { cnpj, nome: d.nome, dados: { comp: d.comp, regime: d.regime, pis: d.pis || [], cofins: d.cofins || [] }, tributacao: d.tributacao, balanco: !!d.balanco, extras: d.extras || [] };
+    const r = await _robo.python({ acao: 'mit_enviar', comp: p.comp, empresa, semMovimento: sem, forcarSem: sem, retificar: true });
+    if (!r.ok) throw new Error(r.erro || 'Falha na retificação do MIT.');
+    await _consumo(r);
+    const x = r.resultado || {};
+    if (!x.ok) {
+      await f.setDoc(ref, _limpo({ ultimoErro: `Retificação do MIT: ${x.msg || 'falha'}`, ultimoErroEm: new Date().toISOString() }), { merge: true });
+      erros.push(`${d.nome}: ${x.msg || 'falha'}`); continue;
+    }
+    const agora = new Date().toISOString();
+    const mit = { id: x.idApuracao || null, situacao: x.situacao || 3, texto: x.texto || '', data: x.dataEncerramento || '', avisos: x.avisos || [],
+      protocolo: x.protocolo || '', semMovimento: sem, enviadoPor: p.por || '', enviadoEm: agora, retificada: true, retificadaEm: agora,
+      anterior: { id: (d.mit && d.mit.id) || null, valor: (d.mit && d.mit.valor) || 0, enviadoEm: (d.mit && d.mit.enviadoEm) || '' },
+      valor: _r2((d.total || 0) + _totalExtras(d.extras)) };
+    // a DCTFWeb volta para "falta transmitir": a transmissão anterior não vale mais para os débitos novos
+    const lida = await _lerDctf(p.comp, cnpj).catch(() => null);
+    const dctf = { ...(d.dctf || {}), ...(lida || {}), recibo: '', arquivo: '', transmitidaEm: '', reciboAviso: '', anteriorRecibo: (d.dctf && d.dctf.recibo) || '' };
+    if (!lida) dctf.situacao = 'em_andamento';
+    // segue sozinho: DCTFWeb (retificadora) → recibo → guia "- Retificada"; DCTFWeb original fica para a equipe confirmar a folha
+    const auto = { pendente: true, etapa: 'dctf', tent: 0, proxMs: Date.now() + 15000, desde: agora, por: p.por || '', msg: 'retificação: aguardando a DCTFWeb na Receita', retif: true };
+    await f.setDoc(ref, _limpo({ mit, dctf, auto, retif: { ...d.retif, pendente: false, feitoEm: agora }, ultimoErro: '', mudouDepoisDoEnvio: false, mitDispensado: null }), { merge: true });
+    ok.push(d.nome);
+    _log(`MIT retificado ${d.nome}: R$ ${(d.retif.antes || {}).total} → R$ ${mit.valor} · ${x.msg || ''}`);
+  }
+  if (ok.length) setTimeout(() => _autoVarrer().catch((e) => _log(`automático: ${e.message || e}`)), 20000);
+  if (!ok.length && erros.length) return { status: 'erro', msg: erros.join(' · ').slice(0, 400) };
+  return { status: 'feito', msg: `${ok.length} MIT retificado(s) · DCTFWeb, recibo e guia seguem sozinhos${erros.length ? ` · ${erros.length} com problema: ${erros.join(' · ')}` : ''}`.slice(0, 400) };
+}
+
 // guia só dos débitos do MIT (origem 8); a Receita calcula vencimento e acréscimos; o PDF vai para a pasta do cliente
 async function _guia(p) {
   const { f } = _fs();
@@ -587,13 +675,13 @@ async function _guia(p) {
     // 2.4.57: dentro de Sped - Contribuições\AAAA\mês (junto da EFD-Contribuições), não em Relatórios
     const [a, m] = p.comp.split('-');
     const pasta = (await _pastaComp(cnpj, d.nome, a, m)) || '';
-    const r = await _robo.python({ acao: 'dctf_guia', comp: p.comp, empresa: { cnpj, nome: d.nome, situacao: dctf.situacao, origens: ['MIT'], data: p.data ? p.data.replace(/-/g, '') : '', pasta, rotulo: 'MIT PIS-COFINS' } });
+    const r = await _robo.python({ acao: 'dctf_guia', comp: p.comp, empresa: { cnpj, nome: d.nome, situacao: dctf.situacao, origens: ['MIT'], data: p.data ? p.data.replace(/-/g, '') : '', pasta, rotulo: 'MIT PIS-COFINS', sufixo: d.mit && d.mit.retificada ? ' - Retificada' : '' } });
     if (!r.ok) throw new Error(r.erro || 'Falha ao gerar a guia.');
     await _consumo(r);
     const x = r.resultado || {};
     if (!x.ok) { erros.push(`${d.nome}: ${x.msg || 'falha'}`); continue; }
     const guias = (d.guias || []).slice(-9);
-    guias.push({ arquivo: x.arquivo || '', aviso: x.aviso || '', emAndamento: !!x.emAndamento, data: p.data || '', em: new Date().toISOString(), por: p.por || '' });
+    guias.push({ retificada: !!(d.mit && d.mit.retificada), arquivo: x.arquivo || '', aviso: x.aviso || '', emAndamento: !!x.emAndamento, data: p.data || '', em: new Date().toISOString(), por: p.por || '' });
     await f.setDoc(ref, _limpo({ guias, dctf }), { merge: true });
     ok.push(d.nome);
   }

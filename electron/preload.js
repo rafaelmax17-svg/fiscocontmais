@@ -231,7 +231,7 @@ contextBridge.exposeInMainWorld('fiscocont', {
   mit: {
     dados: (comp) => ipcRenderer.invoke('mit:dados', comp),
     escolherEfd: () => ipcRenderer.invoke('mit:escolherEfd'),
-    importar: (arquivos) => ipcRenderer.invoke('mit:importar', arquivos),
+    importar: (arquivos, opc) => ipcRenderer.invoke('mit:importar', arquivos, opc),
     salvarEmpresa: (o) => ipcRenderer.invoke('mit:salvarEmpresa', o),
     pedir: (o) => ipcRenderer.invoke('mit:pedir', o),
     escolherPasta: (o) => ipcRenderer.invoke('mit:escolherPasta', o),

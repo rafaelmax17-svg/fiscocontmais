@@ -17,7 +17,7 @@
   const SIT = { a_enviar: ['pe', 'A enviar'], saldo_credor: ['cr', 'Sem débito · vai sem movimento'], em_curso: ['pe', 'Encerramento em curso'],
     enviado: ['ok', 'MIT enviado'], sem_movimento: ['en', 'Sem movimento enviado'], dispensado: ['en', 'MIT não precisa'] };
   const SELECIONAVEL = (d) => ['a_enviar', 'saldo_credor', 'dispensado'].includes(d.sit) && !fila(d.cnpj);
-  const PED = { consultar: 'Consulta na Receita', enviar: 'Envio do MIT', guia: 'Guia do MIT', transmitir: 'Transmissão da DCTFWeb', recibo: 'Recibo da DCTFWeb' };
+  const PED = { retificar: 'Retificação do MIT', consultar: 'Consulta na Receita', enviar: 'Envio do MIT', guia: 'Guia do MIT', transmitir: 'Transmissão da DCTFWeb', recibo: 'Recibo da DCTFWeb' };
   const M = { comp: '', d: null, sel: new Set(), conf: new Set(), irAberto: '', semMov: '', trans: '', filtro: 'todas', animou: '' };
   let desliga = null, recarga = null;
   const raiz = () => document.getElementById('mtRaiz');
@@ -100,7 +100,9 @@
       if (/pasta/i.test(dcx.reciboAviso)) h += `<div style="margin-top:6px"><button class="act mt-b" data-pasta="${e(d.cnpj)}" data-pnome="${e(d.nome || '')}" title="O nome da pasta no drive é diferente do nome na Receita: escolha a pasta da empresa uma vez e o sistema guarda para os próximos meses">Escolher a pasta da empresa</button></div>`;
       h += '</div>';
     }
-    if (d.mudouDepoisDoEnvio) h += `<div class="mt-warn">A EFD importada agora tem valores diferentes do MIT enviado: confira se é preciso retificar o MIT no portal.</div>`;
+    if (d.mudouDepoisDoEnvio && !(d.retif && d.retif.pendente)) h += `<div class="mt-warn">A EFD importada agora tem valores diferentes do MIT enviado: anexe a EFD de novo e confirme a retificação.</div>`;
+    if (d.retif && d.retif.pendente) h += `<div class="mt-warn"><b>Retificação do MIT confirmada</b> por ${e(d.retif.por || '')}: R$ ${num((d.retif.antes || {}).total)} → R$ ${num(totalLinha(d))}. O robô envia o MIT novo, transmite a DCTFWeb e gera a guia "- Retificada".</div>`;
+    else if (d.mit && d.mit.retificada) h += `<div class="sm"><span class="mt-retif" title="MIT anterior: R$ ${num((d.mit.anterior || {}).valor)}">MIT retificado</span> ${e(dataBr(d.mit.retificadaEm))}${d.auto && d.auto.pendente && d.auto.retif ? ` · ${e(d.auto.msg || '')}` : ''}</div>`;
     if (d.sit === 'a_enviar' && !pf) h += `<label class="mt-ck"><input type="checkbox" data-conf="${e(d.cnpj)}" ${M.conf.has(d.cnpj) ? 'checked' : ''}> confere com a EFD</label>`;
     // 2.4.57: sem débito entra no mesmo lote do "Enviar MIT selecionados" (vai sem movimento; se a DCTFWeb já tiver
     // débitos da folha/REINF, o sistema registra "MIT não precisa" e não envia nada)
@@ -246,6 +248,38 @@
     else { r.querySelector('.mt-dash') && r.querySelector('.mt-dash').classList.add('sem-trans'); fim(); }
   }
 
+  // janela: empresas que já têm MIT enviado — retificar (marcada) ou manter como está
+  function perguntaRetif(lista) {
+    return new Promise((fim) => {
+      const dif = (a, b) => { const v = (b || 0) - (a || 0); return v ? `<i class="${v > 0 ? 'up' : 'dn'}">${v > 0 ? '+' : '−'} R$ ${num(Math.abs(v))}</i>` : '<i>sem diferença</i>'; };
+      const m = document.createElement('div');
+      m.className = 'mt-rtf-fundo';
+      m.innerHTML = `<div class="mt-rtf">
+        <div class="mt-rtf-top"><div class="mt-rtf-ic">↻</div><div><b>${lista.length === 1 ? 'Esta empresa já tem MIT enviado' : `${lista.length} empresas já têm MIT enviado`}</b>
+          <small>A EFD-Contribuições anexada tem valores diferentes do MIT que já foi para a Receita. Deseja retificar?</small></div></div>
+        <div class="mt-rtf-lista">${lista.map((x) => `<label class="mt-rtf-it">
+          <input type="checkbox" data-rtf="${e(x.cnpj)}" checked>
+          <div class="mt-rtf-cx"><div class="mt-rtf-nm"><b>${e(x.nome)}</b> <span>${e(compBr(x.comp))}${x.retificadora ? ' · <em>EFD retificadora</em>' : ''}</span></div>
+            <div class="sm">CNPJ ${e(fmtCnpj(x.cnpj))} · MIT ${x.semMovimento ? 'sem movimento ' : ''}enviado ${e(dataBr(x.enviadoEm))}${x.dctfTransmitida ? ' · DCTFWeb transmitida' : ''}</div>
+            <table><tr><th></th><th>MIT enviado</th><th>EFD anexada</th><th>Diferença</th></tr>
+              <tr><td>PIS</td><td>R$ ${num(x.antes.pis)}</td><td><b>R$ ${num(x.depois.pis)}</b></td><td>${dif(x.antes.pis, x.depois.pis)}</td></tr>
+              <tr><td>COFINS</td><td>R$ ${num(x.antes.cofins)}</td><td><b>R$ ${num(x.depois.cofins)}</b></td><td>${dif(x.antes.cofins, x.depois.cofins)}</td></tr>
+              <tr class="tt"><td>Total</td><td>R$ ${num(x.antes.total)}</td><td><b>R$ ${num(x.depois.total)}</b></td><td>${dif(x.antes.total, x.depois.total)}</td></tr></table>
+            ${x.depois.total < x.antes.total ? '<div class="mt-rtf-av">O valor diminuiu: se a guia anterior já foi paga, a diferença fica como pagamento a maior (crédito para compensar ou pedir restituição).</div>' : ''}
+          </div></label>`).join('')}</div>
+        <div class="mt-rtf-como"><b>Ao retificar:</b> o MIT novo vai para a Receita e substitui o anterior (não duplica) → a DCTFWeb é transmitida de novo → o recibo novo vai para a pasta sem apagar o anterior → a guia nova sai com <b>"- Retificada"</b> no nome.</div>
+        <div class="mt-rtf-bt"><button class="mt-rtf-no">Cancelar</button><button class="mt-rtf-ok">Retificar o MIT</button></div></div>`;
+      document.body.appendChild(m);
+      const ok = m.querySelector('.mt-rtf-ok');
+      const conta = () => { const n = m.querySelectorAll('[data-rtf]:checked').length; ok.disabled = !n; ok.textContent = n > 1 ? `Retificar o MIT (${n})` : 'Retificar o MIT'; };
+      m.querySelectorAll('[data-rtf]').forEach((x) => { x.onchange = conta; });
+      conta();
+      const sai = (v) => { m.remove(); fim(v); };
+      m.querySelector('.mt-rtf-no').onclick = () => sai([]);
+      ok.onclick = () => sai([...m.querySelectorAll('[data-rtf]:checked')].map((x) => x.dataset.rtf));
+    });
+  }
+
   async function pedir(o, ok) {
     const r = await api().pedir({ comp: M.comp, ...o });
     if (!r || r.error) { toast((r && r.error) || 'Falha no pedido.', true); return false; }
@@ -266,11 +300,19 @@
       const a = await api().escolherEfd();
       if (!a || !a.paths) return;
       overlay(true, 'Lendo a EFD-Contribuições…');
-      const r = await api().importar(a.paths);
+      let r = await api().importar(a.paths);
       overlay(false);
       if (!r || r.error) { toast((r && r.error) || 'Falha na leitura.', true); return; }
+      // 2.6.8: empresa com MIT já enviado e valores diferentes → pergunta se é para retificar
+      if (r.confirmar && r.confirmar.length) {
+        const escolha = await perguntaRetif(r.confirmar);
+        overlay(true, escolha.length ? 'Gravando e pedindo a retificação…' : 'Gravando…');
+        r = await api().importar(a.paths, { decidido: true, retificar: escolha });
+        overlay(false);
+        if (!r || r.error) { toast((r && r.error) || 'Falha na leitura.', true); return; }
+      }
       if (r.comps && r.comps.length) M.comp = r.comps[r.comps.length - 1];
-      toast(`${r.importadas} empresa(s) importada(s)${r.erros.length ? ` · ${r.erros.length} arquivo(s) com problema: ${r.erros.join(' · ')}` : ''}`, !!r.erros.length && !r.importadas);
+      toast(`${r.importadas} empresa(s) importada(s)${r.retificar ? ` · ${r.retificar} retificação(ões) do MIT pedida(s)` : ''}${(r.iguais || []).length ? ` · ${r.iguais.length} com valores iguais ao MIT enviado (não precisa retificar)` : ''}${(r.mantidas || []).length ? ` · ${r.mantidas.length} mantida(s) como estava(m)` : ''}${r.erros.length ? ` · ${r.erros.length} com problema: ${r.erros.join(' · ')}` : ''}`, !!r.erros.length && !r.importadas);
       M.sel.clear(); M.conf.clear();
       carregar();
     };
