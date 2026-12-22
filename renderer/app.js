@@ -4401,13 +4401,20 @@ function _mostraLogin() {
 function _mostraDescontinuado(msg) {
   let m = $('#descGate');
   if (!m) { m = document.createElement('div'); m.id = 'descGate'; m.className = 'desc-gate'; document.body.appendChild(m); }
-  m.innerHTML = `<div class="desc-card">
-      <div class="desc-ico"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4M12 17v.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></div>
-      <div class="login-title">FiscoCont<b>+</b></div>
-      <h2>Sistema descontinuado</h2>
-      <p>${_esc(msg || 'O FiscoCont+ foi descontinuado pela Liddera. Um novo sistema web está em desenvolvimento para a Equipe.')}</p>
-      <p class="desc-sub">Vocês serão avisados assim que o novo sistema estiver disponível.</p>
-      <button class="login-btn" id="descOk">Fechar o FiscoCont+</button></div>`;
+  const logoFc = (document.querySelector('.login-logo') || {}).outerHTML || '';
+  m.innerHTML = `<div class="desc-split">
+      <div class="desc-esq">
+        <div><div class="desc-fc">${logoFc}</div>
+          <div class="desc-marca">FiscoCont<b>+</b></div><div class="desc-enc">Sistema encerrado</div></div>
+        <div class="desc-rod"><img src="img/liddera-logo-branca.png" alt="Liddera">Comunicado da <b>Liddera</b> · Inteligência em Negócios</div>
+      </div>
+      <div class="desc-dir"><div>
+        <span class="desc-tag"><i></i>Sistema descontinuado</span>
+        <h2>Obrigado por usar o FiscoCont+</h2>
+        <p>${_esc(msg || 'O FiscoCont+ foi descontinuado pela Liddera. Um novo sistema web está em desenvolvimento para a Equipe.')}</p>
+        <p class="desc-sub">Vocês serão avisados assim que o novo sistema estiver disponível.</p>
+        <button class="desc-btn" id="descOk">Fechar o FiscoCont+</button>
+      </div></div></div>`;
   m.hidden = false;
   m.querySelector('#descOk').onclick = () => window.close();
 }

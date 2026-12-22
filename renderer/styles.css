@@ -2501,3 +2501,23 @@ body.menu-grupos .mg-lista{display:flex;flex-direction:column;gap:2px}
 .usr-desc-bar small{display:block;color:var(--muted,#7a83a6);margin-top:3px}
 .usr-desc-bar button{padding:7px 12px;border-radius:9px;font-weight:700;cursor:pointer}
 .usr-desc-bar button.on{background:#ecfdf5;color:#047857;border:1px solid #6ee7b7}
+
+/* 2.6.7 — tela de sistema descontinuado: modelo A (tela dividida) */
+.desc-gate{background:#f6f7fb}
+.desc-split{position:absolute;inset:0;display:flex;animation:descIn .5s ease both}
+.desc-esq{width:46%;position:relative;overflow:hidden;color:#fff;padding:70px 64px;display:flex;flex-direction:column;justify-content:space-between;
+  background:radial-gradient(120% 90% at 20% 10%,#3b3f9e 0,#1b1f5c 45%,#0c0f2e 100%)}
+.desc-esq:after{content:"";position:absolute;right:-160px;bottom:-160px;width:460px;height:460px;border-radius:50%;border:60px solid rgba(199,210,254,.07);pointer-events:none}
+.desc-fc svg{width:92px;height:92px;opacity:.55;filter:grayscale(.4);display:block;margin:0 0 0 -21px}
+.desc-marca{font-size:40px;font-weight:800;letter-spacing:-.5px;margin-top:18px}.desc-marca b{color:#a5b4fc}
+.desc-enc{font-size:14px;color:#a5b4fc;letter-spacing:2px;text-transform:uppercase;margin-top:8px}
+.desc-rod{position:relative;z-index:1;font-size:13px;color:#8b93c9}.desc-rod b{color:#fb923c}
+.desc-rod img{height:64px;display:block;margin-bottom:10px}
+.desc-dir{flex:1;display:flex;align-items:center;padding:0 clamp(40px,7vw,90px);color:#41476b}
+.desc-tag{display:inline-flex;align-items:center;gap:8px;background:#fff1e6;color:#c2410c;border:1px solid #fed7aa;font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:99px;letter-spacing:.4px;text-transform:uppercase}
+.desc-tag i{width:8px;height:8px;border-radius:50%;background:#f97316}
+.desc-dir h2{font-size:38px;color:#111437;letter-spacing:-.6px;margin:22px 0 16px;line-height:1.2}
+.desc-dir p{font-size:17px;line-height:1.6;max-width:520px;margin:0}
+.desc-dir .desc-sub{font-size:14.5px;color:#7a80a3;margin-top:14px}
+.desc-btn{margin-top:38px;border:0;border-radius:12px;padding:15px 30px;font-size:15px;font-weight:700;color:#fff;background:#1b1f5c;box-shadow:0 10px 24px -10px #1b1f5c;cursor:pointer}
+.desc-btn:hover{background:#262b7a}
