@@ -14,6 +14,14 @@ e a receita dela fica fora da apuração. Com os XMLs das notas, este módulo:
     (receita sem incidência por natureza), a redução linear da LC 224/2025 sobre o CST 06 (M220/M225 e M620/M625)
     e o M200/M600 com o M205/M605.
 Nota sem XML, XML sem nota no arquivo e XML cancelado não mudam nada: só vão para o relatório.
+
+NFC-e (modelo 65) sem registro analítico (2.6.5, pedido do Rafael): a NFC-e não aceita C170 — o detalhe dela é o C175.
+Com o XML da NFC-e, monta um C175 por CFOP + CST de PIS/COFINS + alíquota, como o próprio arquivo faz nas outras NFC-e:
+  • VL_OPR = valor bruto dos itens; VL_DESC = desconto + ICMS próprio (excluído da base, Tema 69); base = VL_OPR − VL_DESC;
+  • CST de PIS/COFINS: 1º o que a própria NFC-e declarou no XML (é a venda real); 2º as mesmas regras da NF-e (NCM);
+  • alíquota: CST 01 pelo regime (0110); CST 02/03 a alíquota do XML; demais sem alíquota (sem contribuição);
+  • conta contábil: a mais usada no C175 do arquivo para o mesmo CST;
+  • refaz VL_PIS/VL_COFINS do C100 e a apuração (M210/M610, M400/M800, LC 224 e M200/M600/M205/M605).
 """
 import re
 from collections import Counter, defaultdict
@@ -91,13 +99,16 @@ def ler_xmls(caminhos):
             g = icms[0] if icms is not None and len(icms) else None
             pis = im.find('PIS') if im is not None else None
             gp = pis[0] if pis is not None and len(pis) else None
+            cof = im.find('COFINS') if im is not None else None
+            gc = cof[0] if cof is not None and len(cof) else None
             itens.append({
                 'n': det.get('nItem') or str(len(itens) + 1), 'cod': _t(pr, 'cProd'), 'ean': _t(pr, 'cEAN'), 'descr': _t(pr, 'xProd'),
                 'ncm': re.sub(r'\D', '', _t(pr, 'NCM')), 'cfop': _t(pr, 'CFOP'), 'unid': _t(pr, 'uCom'), 'qtd': _f(pr, 'qCom'),
                 'vprod': _f(pr, 'vProd'), 'vdesc': _f(pr, 'vDesc'), 'vfrete': _f(pr, 'vFrete'), 'vseg': _f(pr, 'vSeg'), 'voutro': _f(pr, 'vOutro'),
                 'orig': _t(g, 'orig'), 'cst_icms': _t(g, 'CST') or _t(g, 'CSOSN'), 'vbc': _f(g, 'vBC'), 'picms': _f(g, 'pICMS'), 'vicms': _f(g, 'vICMS'),
                 'vbcst': _f(g, 'vBCST'), 'picmsst': _f(g, 'pICMSST'), 'vicmsst': _f(g, 'vICMSST'),
-                'vipi': _f(im, 'IPI/IPITrib/vIPI'), 'cst_pis_xml': _t(gp, 'CST'),
+                'vipi': _f(im, 'IPI/IPITrib/vIPI'), 'cst_pis_xml': _t(gp, 'CST'), 'cst_cof_xml': _t(gc, 'CST'),
+                'ppis_xml': _f(gp, 'pPIS'), 'pcof_xml': _f(gc, 'pCOFINS'),
             })
         notas[ch] = {'chave': ch, 'mod': _t(ide, 'mod'), 'tp': _t(ide, 'tpNF'), 'num': _t(ide, 'nNF'), 'serie': _t(ide, 'serie'),
                      'data': (_t(ide, 'dhEmi') or _t(ide, 'dEmi'))[:10], 'emit': _t(inf, 'emit/CNPJ') or _t(inf, 'emit/CPF'),
@@ -202,7 +213,25 @@ def aplicar(L, notas, canc, ctx, acoes, pend):
     regime = _regime(L)
     a_p, a_c = ALIQ[regime]
     ncm_cst, cta_cst = _aprender(L)
+    cta_c175 = defaultdict(Counter)
+    for l in L:
+        if ec._reg(l) == 'C175':
+            q = ec._partes(l['txt'])
+            if len(q) > 16:
+                cta_c175[q[4]][q[16].strip()] += 1
     nat_cst = _nat_por_cst(L)
+    # natureza de bebidas frias (4.3.10, códigos 4xx) que a própria empresa já usa na revenda (CST 04)
+    b4, cst_m = Counter(), None
+    for l in L:
+        r = ec._reg(l)
+        if r == 'M400':
+            cst_m = ec._partes(l['txt'])[1]
+        elif r == 'M410' and cst_m == '04':
+            q = ec._partes(l['txt'])
+            if re.fullmatch(r'4\d\d', q[1] or ''):
+                b4[q[1]] += ec._num(q[2])
+    if b4:
+        nat_cst = {**nat_cst, '04_bebidas': b4.most_common(1)[0][0]}
     # C100 do arquivo
     chaves_arq, alvos, est, part_mun = set(), [], '', {}
     for l in L:
@@ -220,7 +249,7 @@ def aplicar(L, notas, canc, ctx, acoes, pend):
         ch = p[8].strip() if len(p) > 8 else ''
         if ch:
             chaves_arq.add(ch)
-        if p[1] != '1' or p[2] != '0' or p[4] != '55' or p[5] not in ('00', '01'):
+        if p[1] != '1' or p[2] != '0' or p[4] not in ('55', '65') or p[5] not in ('00', '01'):
             continue
         j = i + 1
         tem_item = False
@@ -230,10 +259,11 @@ def aplicar(L, notas, canc, ctx, acoes, pend):
             j += 1
         if tem_item:
             continue
-        info = {'i': i, 'chave': ch, 'num': p[7], 'data': p[9], 'valor': ec._num(p[11]), 'est': est, 'part': p[3]}
+        info = {'i': i, 'chave': ch, 'num': p[7], 'data': p[9], 'valor': ec._num(p[11]), 'est': est, 'part': p[3], 'mod': p[4]}
+        doc = 'NFC-e' if p[4] == '65' else 'NF-e'
         if ch in canc:
             res['canceladas'].append({**info, 'motivo': 'o XML de cancelamento está no lote, mas a nota está como regular no arquivo'})
-            pend.append({'cat': 'xml_itens', 'linha': L[i]['n'], 'titulo': f"NF-e {p[7]} cancelada no XML",
+            pend.append({'cat': 'xml_itens', 'linha': L[i]['n'], 'titulo': f"{doc} {p[7]} cancelada no XML",
                          'detalhe': 'Há evento de cancelamento desta chave no lote de XMLs, mas o C100 está como regular (situação 00/01). Confira e, se for o caso, escriture como cancelada (situação 02).'})
             continue
         nf = notas.get(ch)
@@ -242,13 +272,13 @@ def aplicar(L, notas, canc, ctx, acoes, pend):
             continue
         if abs(nf['vnf'] - info['valor']) > 0.05:
             res['divergentes'].append({**info, 'vnf': nf['vnf']})
-            pend.append({'cat': 'xml_itens', 'linha': L[i]['n'], 'titulo': f"NF-e {p[7]}: valor do XML diferente do C100",
+            pend.append({'cat': 'xml_itens', 'linha': L[i]['n'], 'titulo': f"{doc} {p[7]}: valor do XML diferente do C100",
                          'detalhe': f"XML R$ {ec._brl(nf['vnf'])} × C100 R$ {ec._brl(info['valor'])}. A nota ficou como estava — confira qual está certo."})
             continue
         alvos.append((info, nf))
     raiz_cnpj = (ec._partes(L[0]['txt'])[8] if L and ec._reg(L[0]) == '0000' else '')[:8]
     for ch, nf in notas.items():
-        if ch in chaves_arq or nf['tp'] != '1' or nf['mod'] != '55' or (raiz_cnpj and nf['emit'][:8] != raiz_cnpj):
+        if ch in chaves_arq or nf['tp'] != '1' or nf['mod'] not in ('55', '65') or (raiz_cnpj and nf['emit'][:8] != raiz_cnpj):
             continue
         cancelada = ch in canc or nf['status'] in ('101', '135', '151', '155')
         res['xml_sem_nota'].append({'chave': ch, 'num': nf['num'], 'data': nf['data'], 'valor': nf['vnf'], 'cfops': nf['cfops'],
@@ -278,6 +308,9 @@ def aplicar(L, notas, canc, ctx, acoes, pend):
     lc224 = []                           # (chave, data, base_pis, base_cof) — documentos com CST 06 na redução linear
     for info, nf in sorted(alvos, key=lambda x: -x[0]['i']):
         e = info['est']
+        if info['mod'] == '65':
+            _nfce_c175(L, info, nf, ncm_cst, cta_c175, cta_cst, a_p, a_c, tot, m400, lc224, part_mun, res, acoes, nat_cst)
+            continue
         linhas, soma_p, soma_c, doc06 = [], 0.0, 0.0, 0.0
         regras = Counter()
         for it in nf['itens']:
@@ -383,23 +416,25 @@ def aplicar(L, notas, canc, ctx, acoes, pend):
 
     # 3) apuração
     cod_cont = '51' if regime == 'cum' else '01'
-    if tot['rec01'] or tot['vp']:
-        for r210, kv in (('M210', 'vp'), ('M610', 'vc')):
-            i = next((i for i, l in enumerate(L) if ec._reg(l) == r210 and ec._partes(l['txt'])[1] == cod_cont), None)
+    for cc, rk, bk, vps in ((cod_cont, 'rec01', 'base01', ('vp', 'vc')), ('52' if regime == 'cum' else '02', 'rec02', 'base02', ('vp02', 'vc02'))):
+      if not (tot[rk] or tot[vps[0]]):
+          continue
+      for r210, kv in (('M210', vps[0]), ('M610', vps[1])):
+            i = next((i for i, l in enumerate(L) if ec._reg(l) == r210 and ec._partes(l['txt'])[1] == cc), None)
             if i is None:
-                pend.append({'cat': 'xml_itens', 'linha': None, 'titulo': f'{r210} com COD_CONT {cod_cont} não existe',
+                pend.append({'cat': 'xml_itens', 'linha': None, 'titulo': f'{r210} com COD_CONT {cc} não existe',
                              'detalhe': f'A contribuição dos itens tributados (R$ {ec._brl(tot[kv])}) não entrou na apuração: gere a apuração de novo no PVA.'})
                 continue
             p = ec._partes(L[i]['txt'])
             antes = L[i]['txt']
-            p[2] = ec._fmt(ec._num(p[2]) + tot['rec01'])
-            p[3] = ec._fmt(ec._num(p[3]) + tot['base01'])
-            p[6] = ec._fmt(ec._num(p[6]) + tot['base01'])
+            p[2] = ec._fmt(ec._num(p[2]) + tot[rk])
+            p[3] = ec._fmt(ec._num(p[3]) + tot[bk])
+            p[6] = ec._fmt(ec._num(p[6]) + tot[bk])
             p[10] = ec._fmt(ec._num(p[10]) + tot[kv])
             p[15] = ec._fmt(ec._num(p[15]) + tot[kv])
             L[i]['txt'] = ec._monta(p)
             acoes.append({'cat': 'xml_itens', 'tipo': 'alterado', 'linha': L[i]['n'], 'registro': r210, 'antes': antes, 'depois': L[i]['txt'],
-                          'motivo': f'Receita tributada dos itens incluídos: + R$ {ec._brl(tot["rec01"])} de receita, + R$ {ec._brl(tot[kv])} de contribuição.'})
+                          'motivo': f'Receita tributada dos itens incluídos: + R$ {ec._brl(tot[rk])} de receita, + R$ {ec._brl(tot[kv])} de contribuição.'})
     # redução linear (LC 224/2025) sobre o CST 06
     comp = (ec._partes(L[0]['txt'])[5] if L and ec._reg(L[0]) == '0000' else '')
     if lc224 and comp[4:] + comp[2:4] >= '202604':
@@ -454,6 +489,119 @@ def aplicar(L, notas, canc, ctx, acoes, pend):
         ec._recalc_m200(L, trib, ctx, 'Recalculado depois da inclusão dos itens pelos XMLs.')
     _acerta_m205(L, regime)
     return L, res
+
+
+_CST_VALIDOS = {'01', '02', '03', '04', '05', '06', '07', '08', '09', '49', '99'}
+_TAB_CST = {'05': '4.3.12', '06': '4.3.13', '07': '4.3.14', '08': '4.3.15', '09': '4.3.16'}
+_cache_nat = {}
+
+
+def _nat_ncm(cst, ncm, data):
+    """Natureza da receita (M410/M810) pelo NCM, nas tabelas oficiais 4.3.10 a 4.3.16 carregadas no sistema. '' se não der."""
+    k = (cst, ncm, data[4:] + data[2:4])
+    if k in _cache_nat:
+        return _cache_nat[k]
+    nat = ''
+    try:
+        from datetime import date
+        import consulta_ncm
+        dia = date(int(data[4:8]), int(data[2:4]), int(data[:2])) if len(data) == 8 else date.today()
+        r = consulta_ncm.pis_cofins(ncm, dia)
+        ach = r.get('achados') or []
+        if cst in _TAB_CST:
+            cods = [a['codigo'] for a in ach if a['tabela'] == _TAB_CST[cst] and re.fullmatch(r'\d{3}', a['codigo'] or '')]
+            nat = cods[0] if len(set(cods)) == 1 else ''
+        elif cst == '04':
+            rev = [re.match(r'\d{3}', a.get('natureza_revenda') or '') for a in ach if a['tabela'] == '4.3.10']
+            rev = [m.group(0) for m in rev if m]
+            nat = rev[0] if len(set(rev)) == 1 else ''
+    except Exception:
+        nat = ''
+    _cache_nat[k] = nat
+    return nat
+
+
+def _nfce_c175(L, info, nf, ncm_cst, cta_c175, cta_cst, a_p, a_c, tot, m400, lc224, part_mun, res, acoes, nat_cst=None):
+    """C175 da NFC-e pelo XML: um registro por CFOP + CST + alíquota, no padrão das outras NFC-e do arquivo."""
+    grupos, regras, doc06 = {}, Counter(), 0.0
+    for it in nf['itens']:
+        cx = (it.get('cst_pis_xml') or '').zfill(2) if it.get('cst_pis_xml') else ''
+        if cx in _CST_VALIDOS:
+            cst, nat, origem = cx, '', 'CST de PIS/COFINS da própria NFC-e (XML)'
+            if cst == '04':
+                reg = _regra_ncm(it['ncm'])
+                nat = NAT_REC.get(reg['grupo'], '') if reg else ''
+        else:
+            cst, nat, origem = _cst_item(it, ncm_cst)
+        if cst not in ('01', '02', '03') and cst not in _CST_SEM_RECEITA:
+            nat = _nat_ncm(cst, it['ncm'], info['data']) or nat
+            if not nat and cst == '04' and it['ncm'][:4] in ('2106', '2201', '2202', '2203') and (nat_cst or {}).get('04_bebidas'):
+                nat = nat_cst['04_bebidas']             # bebida fria: a mesma natureza 4xx que a empresa já usa
+        regras[(cst, origem)] += 1
+        icms = it['vicms'] if it['cst_icms'] not in ('60', '61', '500') else 0.0
+        vopr = round(it['vprod'] + it['vfrete'] + it['vseg'] + it['voutro'], 2)
+        vdesc = round(it['vdesc'] + icms, 2)
+        if cst == '01':
+            ap, ac = a_p, a_c
+        elif cst in ('02', '03'):
+            ap, ac = it.get('ppis_xml') or 0.0, it.get('pcof_xml') or 0.0
+        else:
+            ap = ac = 0.0
+        k = (it['cfop'], cst, round(ap, 4), round(ac, 4))
+        g = grupos.setdefault(k, {'vopr': 0.0, 'vdesc': 0.0, 'nat': Counter(), 'ncm06': 0.0})
+        g['nat'][nat] += vopr
+        g['vopr'] += vopr
+        g['vdesc'] += vdesc
+        if cst == '06':
+            st, _ = classifica_ncm(it['ncm'])
+            if st != 'fora' and not ZFM_ALC.get(part_mun.get(info['part'], '')):
+                g['ncm06'] += max(0.0, vopr - vdesc)
+        res['itens'] += 1
+        res['por_cst'][cst] = round(res['por_cst'].get(cst, 0.0) + vopr, 2)
+    linhas, soma_p, soma_c = [], 0.0, 0.0
+    for (cfop, cst, ap, ac), g in sorted(grupos.items()):
+        vopr, vdesc = round(g['vopr'], 2), round(min(g['vdesc'], g['vopr']), 2)
+        base = 0.0 if cst in _CST_SEM_RECEITA else round(vopr - vdesc, 2)
+        vp = round(base * ap / 100, 2) if ap else 0.0
+        vc = round(base * ac / 100, 2) if ac else 0.0
+        conta = (cta_c175.get(cst) or cta_cst.get(cst) or Counter({'': 1})).most_common(1)[0][0]
+        linhas.append(ec._monta(['C175', cfop, ec._fmt(vopr), ec._fmt(vdesc), cst, ec._fmt(base), ec._fmt(ap, 4) if ap else '', '', '',
+                                 ec._fmt(vp), cst, ec._fmt(base), ec._fmt(ac, 4) if ac else '', '', '', ec._fmt(vc), conta, '']))
+        soma_p += vp
+        soma_c += vc
+        if cst == '01':
+            tot['rec01'] += vopr
+            tot['base01'] += base
+            tot['vp'] += vp
+            tot['vc'] += vc
+        elif cst in ('02', '03') and (vp or vc):          # alíquota diferenciada: M210/M610 com COD_CONT 02/52
+            tot['rec02'] += vopr
+            tot['base02'] += base
+            tot['vp02'] += vp
+            tot['vc02'] += vc
+        elif cst not in _CST_SEM_RECEITA:
+            for nat_, v_ in g['nat'].items():          # a receita vai para o M410/M810 pela natureza de cada item
+                m400[(cst, nat_ or (nat_cst or {}).get(cst, ''))] += round(v_, 2)
+        if g['ncm06'] > 0:
+            lc224.append((info['chave'], info['data'], round(g['ncm06'], 2)))
+    for k, v in regras.items():
+        res['regras'][f'{k[0]} · {k[1]}'] = res['regras'].get(f'{k[0]} · {k[1]}', 0) + v
+    j = info['i'] + 1
+    while j < len(L) and ec._reg(L[j]) in ('C110', 'C111', 'C112', 'C113', 'C114', 'C115', 'C116', 'C120', 'C170'):
+        j += 1
+    for k, t in enumerate(linhas):
+        L.insert(j + k, {'n': L[info['i']]['n'], 'txt': t, 'novo': True})
+    pc = ec._partes(L[info['i']]['txt'])
+    antes = L[info['i']]['txt']
+    pc[25], pc[26] = ec._fmt(round(soma_p, 2)), ec._fmt(round(soma_c, 2))
+    L[info['i']]['txt'] = ec._monta(pc)
+    res['corrigidas'].append({'linha': L[info['i']]['n'], 'num': info['num'], 'data': info['data'], 'valor': info['valor'], 'mod': '65',
+                              'itens': len(nf['itens']), 'pis': round(soma_p, 2), 'cofins': round(soma_c, 2),
+                              'cst': dict(Counter(ec._partes(t)[4] for t in linhas))})
+    acoes.append({'cat': 'xml_itens', 'tipo': 'incluido', 'linha': L[info['i']]['n'], 'registro': 'C175', 'antes': antes,
+                  'depois': L[info['i']]['txt'], 'qtd': len(linhas),
+                  'motivo': f"NFC-e {info['num']}: {len(linhas)} registro(s) analítico(s) C175 montado(s) pelo XML ({len(nf['itens'])} item(ns))"
+                            + (f" · PIS R$ {ec._brl(soma_p)} · COFINS R$ {ec._brl(soma_c)}" if soma_p or soma_c else ' · sem PIS/COFINS a recolher')})
 
 
 def _soma_rec(L, r400, r410, limite, cst, nat, v, acoes):

@@ -51,7 +51,7 @@ TITULOS = {
     'pf': ('Crédito de PIS/COFINS em compra de pessoa física', '#c2410c'),
     'extemp': ('Crédito extemporâneo (1101/1501 e notas extemporâneas)', '#b45309'),
     'r0900': ('Composição das receitas do período (0900)', '#047857'),
-    'xml_itens': ('NF-e de saída sem item: itens incluídos pelos XMLs', '#047857'),
+    'xml_itens': ('NF-e/NFC-e de saída sem item: itens e C175 incluídos pelos XMLs', '#047857'),
     'aliq_regime': ('Alíquota do CST 01 diferente do regime da empresa', '#b91c1c'),
     'apuracao': ('Apuração (M210/M610 · M400/M800) diferente dos documentos', '#9333ea'),
     'contadores': ('Contadores do arquivo (9900, x990, 9999)', '#6b7392'),
@@ -1647,7 +1647,8 @@ def _fix_c100sem(L, acoes, pend, ctx):
             pend.append({'cat': 'c100sem', 'linha': L[f['i']]['n'],
                          'titulo': f"NFC-e {f['num']} (R$ {_brl(f['valor'])}, {f['data'][:2]}/{f['data'][2:4]}) sem registro analítico (C175)",
                          'detalhe': 'NFC-e não aceita item (C170): o detalhe dela é o C175, com o CFOP e o CST de PIS/COFINS reais da venda. '
-                                    'Confira o XML e gere o C175 no sistema de origem — a receita dessa venda precisa entrar na apuração.'})
+                                    'Selecione os XMLs das NFC-e no botão "XMLs das notas de saída" e corrija de novo: o corretor monta o C175 pelo XML '
+                                    'e a receita entra na apuração.' + (' (O XML desta NFC-e não estava no lote selecionado.)' if ctx.get('xml_lidos') else '')})
             continue
         par = [n for n in nfce.get(k, []) if n != f['num']]   # outra NFC-e do mesmo cliente, dia e valor (nunca a própria nota)
         if not gerar:
@@ -2153,7 +2154,7 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
     atencao = det_atencao_aliquota(L)
     n_antes = len(L)
     acoes, pend = [], []
-    # 2.4.56: NF-e de saída sem item → itens pelos XMLs (antes das outras correções, que já enxergam os itens novos)
+    # 2.4.56: NF-e de saída sem item → itens pelos XMLs; 2.6.5: NFC-e sem C175 → C175 pelos XMLs (antes das outras correções, que já enxergam os itens novos)
     xml_res = None
     if xmls:
         import efd_itens_xml
@@ -2376,10 +2377,12 @@ _EXPLICA = {
                     'A alíquota voltou para a do regime — cumulativo 0,65%/3% (Lei 9.718/1998, art. 8º); não cumulativo 1,65%/7,6% (Lei 10.637/2002 e Lei 10.833/2003, art. 2º) — e o PIS/COFINS de cada item foi recalculado (base × alíquota), com o total do C100.'),
     'apuracao': ('O M210/M610 (CST 01) ou o M400/M800 (receita com CST 04, 06, 07, 08 e 09) não fecha com a soma dos documentos — ou nem existe.',
                  'O M210/M610 foi criado ou refeito pela soma dos documentos (receita bruta, base e contribuição; ajustes M220/M620 mantidos); a diferença do M400/M800 foi para a natureza de maior valor do M410/M810; depois, M200/M600 e M205/M605.'),
-    'xml_itens': ('Nota fiscal de saída (NF-e) sem item no C100: a receita da venda fica fora da apuração. Acontece quando o Domínio não importa o cadastro de produtos do estabelecimento.',
+    'xml_itens': ('Nota fiscal de saída sem item no C100 (NF-e sem C170, NFC-e sem registro analítico C175): a receita da venda fica fora da apuração. Acontece quando o Domínio não importa o cadastro de produtos do estabelecimento ou não gera o C175 da NFC-e.',
                   'Com os XMLs, cada item virou um C170 (produto, NCM, quantidade, valores, CFOP e ICMS do XML) e os produtos e unidades foram cadastrados no 0200/0190 do estabelecimento. '
                   'O CST de PIS/COFINS segue, nesta ordem: o tratamento que a empresa já dá ao mesmo NCM nas outras notas do arquivo; a tabela do monofásico (CST 04); tributado (CST 01). '
                   'Base = valor do item − desconto − ICMS próprio, como o arquivo já faz. A apuração (M210/M610, M400/M410, M800/M810, a redução linear da LC 224/2025 sobre o CST 06 e o M200/M600) foi refeita. '
+                  'NFC-e: com o XML, os itens viraram C175 por CFOP e CST, no mesmo padrão das outras NFC-e do arquivo (VL_DESC = desconto + ICMS, base = valor − VL_DESC), '
+                  'com o CST de PIS/COFINS declarado na própria NFC-e e a natureza da receita pelo NCM nas tabelas oficiais 4.3.10 a 4.3.16. '
                   'Nota sem XML fica como estava; XML sem nota no arquivo só é listado.'),
     'contadores': ('Depois das correções o número de linhas muda, então os contadores do arquivo ficam errados.',
                    'Os contadores 9900, x990 e 9999 foram refeitos. Não é um erro do PVA: é consequência das correções.'),
@@ -2505,12 +2508,12 @@ def _tab_cat(c, res):
     if cid == 'xml_itens':
         x = res.get('xml') or {}
         dm = lambda d: f'{d[:2]}/{d[2:4]}' if len(d or '') == 8 else (d or '')
-        t = _linhas_tabela(['Linha do C100', 'NF-e', 'Data', 'Valor', 'Itens', 'CST', 'PIS', 'COFINS'],
-                           [[str(n['linha']), _esc(n['num']), dm(n['data']), _brl(n['valor']), str(n['itens']), _esc(' · '.join(f'{k}: {v}' for k, v in sorted(n['cst'].items()))),
+        t = _linhas_tabela(['Linha do C100', 'Nota', 'Data', 'Valor', 'Itens', 'CST', 'PIS', 'COFINS'],
+                           [[str(n['linha']), _esc(('NFC-e ' if n.get('mod') == '65' else 'NF-e ') + n['num']), dm(n['data']), _brl(n['valor']), str(n['itens']), _esc(' · '.join(f'{k}: {v}' for k, v in sorted(n['cst'].items()))),
                              _brl(n['pis']), _brl(n['cofins'])] for n in x.get('corrigidas', [])], ['l', 'l', 'l', 'r', 'r', 'l', 'r', 'r'])
         cad = sum(c.get('produtos', 0) for c in (x.get('cadastros') or {}).values())
         resumo_x = (f'<div class="kv"><span>XMLs lidos</span><span>{x.get("lidos", 0)} arquivo(s) · {x.get("notas_xml", 0)} nota(s)</span>'
-                    f'<span>NF-e com itens incluídos</span><span><b>{len(x.get("corrigidas", []))}</b> · {x.get("itens", 0)} item(ns) · R$ {_brl(x.get("receita", 0))}</span>'
+                    f'<span>Notas corrigidas pelo XML</span><span><b>{len(x.get("corrigidas", []))}</b> ({sum(1 for n in x.get("corrigidas", []) if n.get("mod") == "65")} NFC-e com C175 · {sum(1 for n in x.get("corrigidas", []) if n.get("mod") != "65")} NF-e com C170) · {x.get("itens", 0)} item(ns) · R$ {_brl(x.get("receita", 0))}</span>'
                     f'<span>Receita por CST</span><span>{_esc(" · ".join(f"CST {k}: R$ {_brl(v)}" for k, v in sorted((x.get("por_cst") or {}).items())))}</span>'
                     f'<span>PIS/COFINS a mais na apuração</span><span>PIS R$ {_brl(x.get("pis", 0))} · COFINS R$ {_brl(x.get("cofins", 0))}'
                     + (f' · redução linear LC 224 (CST 06): PIS R$ {_brl((x.get("lc224") or {}).get("PIS", 0))} · COFINS R$ {_brl((x.get("lc224") or {}).get("COFINS", 0))}' if x.get('lc224') else '') + '</span>'
@@ -2521,8 +2524,8 @@ def _tab_cat(c, res):
         if x.get('regras'):
             t = resumo_x + _linhas_tabela(['CST · como foi definido', 'Itens'], [[_esc(k), str(v)] for k, v in sorted(x['regras'].items(), key=lambda z: -z[1])], ['l', 'r']) + '<div style="height:10px"></div>' + t[len(resumo_x):]
         if x.get('sem_xml'):
-            t += '<h3 style="margin-top:14px">Notas sem XML no lote (ficaram como estavam)</h3>' + _linhas_tabela(['Linha', 'NF-e', 'Data', 'Valor'],
-                 [[str(L_['i'] + 1), _esc(L_['num']), dm(L_['data']), _brl(L_['valor'])] for L_ in x['sem_xml']], ['l', 'l', 'l', 'r'])
+            t += '<h3 style="margin-top:14px">Notas sem XML no lote (ficaram como estavam)</h3>' + _linhas_tabela(['Linha', 'Nota', 'Data', 'Valor'],
+                 [[str(L_['i'] + 1), _esc(('NFC-e ' if L_.get('mod') == '65' else 'NF-e ') + L_['num']), dm(L_['data']), _brl(L_['valor'])] for L_ in x['sem_xml']], ['l', 'l', 'l', 'r'])
         if x.get('xml_sem_nota'):
             t += '<h3 style="margin-top:14px">XMLs da empresa sem nota no arquivo (não incluídos)</h3>' + _linhas_tabela(['NF-e', 'Data', 'Valor', 'CFOP', 'Situação'],
                  [[_esc(n['num']), _esc(n['data'][8:10] + '/' + n['data'][5:7]), _brl(n['valor']), _esc(', '.join(n['cfops'])), _esc(n['motivo'])] for n in x['xml_sem_nota'][:400]], ['l', 'l', 'r', 'l', 'l'])
