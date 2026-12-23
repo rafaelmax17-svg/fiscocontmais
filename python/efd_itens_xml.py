@@ -603,7 +603,22 @@ def lc224_inclui(L, lc224, regime, acoes, cat='xml_itens', origem='das notas inc
             k = i220 + 1
             while k < len(L) and ec._reg(L[k]) == r225:
                 k += 1
-            for n_, t in enumerate(dets):
+            # 2.6.9: o PVA não aceita dois M225/M625 com a mesma chave (CST, alíquota, descrição, conta, informação
+            # complementar) — documento que já tem detalhamento soma no que existe, em vez de ganhar outra linha
+            chave = lambda q: (q[2].strip(), round(ec._num(q[4]), 4), q[6].strip(), q[7].strip(), (q[8] if len(q) > 8 else '').strip())
+            existe = {chave(ec._partes(L[x]['txt'])): x for x in range(i220 + 1, k)}
+            novos = []
+            for t in dets:
+                q = ec._partes(t)
+                x = existe.get(chave(q))
+                if x is None:
+                    novos.append(t)
+                    continue
+                e_ = ec._partes(L[x]['txt'])
+                e_[1] = ec._fmt(ec._num(e_[1]) + ec._num(q[1]))
+                e_[3] = ec._fmt(ec._num(e_[3]) + ec._num(q[3]))
+                L[x]['txt'] = ec._monta(e_)
+            for n_, t in enumerate(novos):
                 L.insert(k + n_, {'n': L[i220]['n'], 'txt': t, 'novo': True})
             p = ec._partes(L[i210]['txt'])
             antes = L[i210]['txt']
@@ -612,7 +627,7 @@ def lc224_inclui(L, lc224, regime, acoes, cat='xml_itens', origem='das notas inc
             L[i210]['txt'] = ec._monta(p)
             out[trib] = soma
             acoes.append({'cat': cat, 'tipo': 'alterado', 'linha': L[i210]['n'], 'registro': r220, 'antes': antes, 'depois': L[i210]['txt'],
-                          'motivo': f'Redução linear da LC 224/2025 sobre a receita com CST 06 ' + origem + ': + R$ {ec._brl(soma)} ({len(dets)} detalhamento(s) {r225}).'})
+                          'motivo': f'Redução linear da LC 224/2025 sobre a receita com CST 06 ' + origem + f': + R$ {ec._brl(soma)} ({len(novos)} detalhamento(s) {r225} novo(s), {len(dets) - len(novos)} somado(s) ao detalhamento que o documento já tinha).'})
     return out
 
 def _soma_rec(L, r400, r410, limite, cst, nat, v, acoes, cat='xml_itens', origem='das notas incluídas pelo XML'):

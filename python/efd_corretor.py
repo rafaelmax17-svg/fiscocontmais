@@ -41,6 +41,7 @@ TITULOS = {
     'cta_m400': ('Conta sintética na receita não tributada (M400/M800)', '#9333ea'),
     'c100sem': ('Documento sem item (C100 sem C170 · NFC-e sem C175)', '#b45309'),
     'a100sem': ('Nota de serviço tomado sem item (A100 sem A170)', '#0e7490'),
+    'm225dup': ('Detalhamento da redução linear (M225/M625) repetido e controle de crédito (1100/1500) zerado', '#b45309'),
     'aliq_lc224': ('Alíquota de 10% (redução linear da LC 224) gravada no item: CST 06 na venda, 73 na compra', '#b45309'),
     'vlmerc': ('Valor da mercadoria do C100 menor que a soma dos itens/C175 (saída ou emissão própria)', '#2563eb'),
     'dev98': ('Devolução de venda com crédito e CST 98 (C170 · M105/M505 natureza 12)', '#0f766e'),
@@ -1349,7 +1350,7 @@ def _tira_credito(L, tirados, acoes, pend, ctx, cat):
                                   'motivo': f'Contribuição a recolher passou a existir: código {sub}, R$ {_brl(menos_desc)}.'})
     if remover:
         L = [l for k, l in enumerate(L) if k not in remover]
-    return L
+    return _limpa_1100(L, acoes, cat)          # 2.6.9: 1100/1500 do período que ficou zerado sai
 
 
 # 0900 (escrituração entregue depois do prazo): receita por bloco, do jeito que o PVA confere ("somatório dos registros
@@ -1745,6 +1746,94 @@ def _fix_c100sem(L, acoes, pend, ctx):
     return L
 
 
+def _limpa_1100(L, acoes, cat, codigos_sem_m100=False):
+    """2.6.9: o 1100/1500 do próprio período que ficou zerado depois de tirar crédito sai do arquivo (o PVA recusa
+    "SD_CRED_DISP_EFD: valor informado deve ser maior que zero"), com os 1101/1102 · 1501/1502 dele. Com
+    codigos_sem_m100, sai também o de código de crédito que não tem mais M100/M500 e só ficou sobra de arredondamento."""
+    per = ''
+    if L and _reg(L[0]) == '0000':
+        dt = _partes(L[0]['txt'])[5]                 # DT_INI ddmmaaaa
+        per = dt[2:8]
+    if not per:
+        return L
+    tem = {'1100': {_partes(l['txt'])[1] for l in L if _reg(l) == 'M100'}, '1500': {_partes(l['txt'])[1] for l in L if _reg(l) == 'M500'}}
+    sai = set()
+    for i, l in enumerate(L):
+        r = _reg(l)
+        if r not in ('1100', '1500'):
+            continue
+        q = _partes(l['txt'])
+        if len(q) < 18 or q[1] != per:              # REG, PER_APU_CRED, ORIG, CNPJ_SUC, COD_CRED, 13 valores
+            continue
+        valores = [_num(x) for x in q[5:18]]
+        zerado = all(abs(v) < 0.005 for v in valores)
+        sobra = codigos_sem_m100 and q[4] not in tem[r] and _num(q[11]) < 0.10
+        if not (zerado or sobra):
+            continue
+        sai.add(i)
+        j = i + 1
+        while j < len(L) and _reg(L[j]) in _SUB_1100[r]:
+            sai.add(j)
+            j += 1
+        acoes.append({'cat': cat, 'tipo': 'removido', 'linha': l['n'], 'registro': r, 'antes': l['txt'], 'depois': '(registro removido)',
+                      'motivo': (f'Controle do crédito {q[4]} do período ficou zerado depois de retirar o crédito dos itens (o PVA não aceita saldo zero).'
+                                 if zerado else f'Crédito {q[4]} não existe mais no {"M100" if r == "1100" else "M500"}: sobrou só arredondamento de R$ {_brl(_num(q[11]))}.')})
+    return [l for k, l in enumerate(L) if k not in sai] if sai else L
+
+
+# ------------------------------------------------------------------ M225/M625 repetidos e 1100/1500 zerado (2.6.9)
+# Arquivo que já veio (ou já saiu de uma correção anterior) com dois detalhamentos da redução linear para o mesmo documento:
+# o PVA recusa "Duplicidade de ocorrência da chave CST, DET_ALIQ, DESC_AJ, COD_CTA, INFO_COMPL". Os repetidos são somados
+# no primeiro (valor e base) — o total do M220/M620 não muda. O 1100/1500 do período zerado sai (com 1101/1102).
+def _chave_m225(q):
+    return (q[2].strip(), round(_num(q[4]), 4), q[6].strip(), q[7].strip(), (q[8] if len(q) > 8 else '').strip())
+
+
+def det_m225dup(L):
+    out, vistos, grupo = [], {}, None
+    for i, l in enumerate(L):
+        r = _reg(l)
+        if r in ('M220', 'M620'):
+            grupo, vistos = i, {}
+        elif r in ('M225', 'M625') and grupo is not None:
+            k = _chave_m225(_partes(l['txt']))
+            if k in vistos:
+                out.append({'i': i, 'primeiro': vistos[k], 'reg': r})
+            else:
+                vistos[k] = i
+        elif r[:2] != 'M2' and r[:2] != 'M6':
+            grupo = None
+        elif r not in ('M225', 'M625'):
+            grupo = None if r not in ('M220', 'M620') else grupo
+    per = _partes(L[0]['txt'])[5][2:8] if L and _reg(L[0]) == '0000' else ''
+    for i, l in enumerate(L):
+        if _reg(l) in ('1100', '1500'):
+            q = _partes(l['txt'])
+            if len(q) >= 18 and q[1] == per and all(abs(_num(x)) < 0.005 for x in q[5:18]):
+                out.append({'i': i, 'reg': _reg(l), 'zerado': True})
+    return out
+
+
+def _fix_m225dup(L, acoes, pend, ctx):
+    achados = [a for a in det_m225dup(L) if not a.get('zerado')]
+    sai = set()
+    for a in achados:
+        q, p = _partes(L[a['i']]['txt']), _partes(L[a['primeiro']]['txt'])
+        antes = L[a['primeiro']]['txt']
+        casas = 3 if ',' in p[3] and len(p[3].split(',')[1]) == 3 else 2
+        p[1] = _fmt(_num(p[1]) + _num(q[1]))
+        p[3] = _fmt(_num(p[3]) + _num(q[3]), casas)
+        L[a['primeiro']]['txt'] = _monta(p)
+        sai.add(a['i'])
+        acoes.append({'cat': 'm225dup', 'tipo': 'alterado', 'linha': L[a['primeiro']]['n'], 'registro': a['reg'], 'antes': antes, 'depois': L[a['primeiro']]['txt'],
+                      'motivo': f"{p[6][:70]}: dois detalhamentos iguais da redução linear — somados neste (+ R$ {_brl(_num(q[1]))}, base + {_brl(_num(q[3]))})."})
+        acoes.append({'cat': 'm225dup', 'tipo': 'removido', 'linha': L[a['i']]['n'], 'registro': a['reg'], 'antes': L[a['i']]['txt'], 'depois': '(registro removido)',
+                      'motivo': 'Detalhamento repetido (mesmo documento, CST, alíquota e conta): o valor foi para o primeiro.'})
+    if sai:
+        L = [l for k, l in enumerate(L) if k not in sai]
+    return _limpa_1100(L, acoes, 'm225dup', codigos_sem_m100=True)
+
+
 # ------------------------------------------------------------------ alíquota de 10% (LC 224/2025) gravada no item (2.6.6)
 # O Domínio grava a redução linear da LC 224/2025 (10% da alíquota básica: 0,1650/0,7600 no não cumulativo, 0,0650/0,3000
 # no cumulativo) direto no item, com CST 02 na venda e CST 50 na compra. O PVA recusa: "Devem ser informadas alíquotas
@@ -1870,6 +1959,7 @@ def _fix_aliq_lc224(L, acoes, pend, ctx):
                               'motivo': f'Crédito com a alíquota de 10% ficou sem base (sobra de arredondamento de R$ {_brl(_num(q[7]))}, nada descontado).'})
     if sobra:
         L = [l for k, l in enumerate(L) if k not in sobra]
+    L = _limpa_1100(L, acoes, 'aliq_lc224', codigos_sem_m100=True)
     # M210/M610 da alíquota de 10%: sai (ou é reduzido)
     cc = '52' if reg == 'cum' else '02'
     remover = set()
@@ -2373,7 +2463,7 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
         'cta_item': det_cta_item(L), 'cta_m400': det_cta_m400(L), 'c100sem': det_c100sem(L), 'a100sem': det_a100sem(L),
         'cst_ent': det_cst_ent(L), 'cta_rec': det_cta_rec(L), 'part_mun': det_part_mun(L), 'avulsa': det_avulsa(L), 'r0900': [],
         'vlmerc': det_vlmerc(L), 'extemp': det_extemp(L), 'pf': det_pf(L), 'dev98': det_dev98(L), 'codrec': det_codrec(L),
-        'aliq_regime': efd_apuracao.det_aliq_regime(L), 'apuracao': [], 'aliq_lc224': det_aliq_lc224(L),
+        'aliq_regime': efd_apuracao.det_aliq_regime(L), 'apuracao': [], 'aliq_lc224': det_aliq_lc224(L), 'm225dup': det_m225dup(L),
     }
     atencao = det_atencao_aliquota(L)
     n_antes = len(L)
@@ -2389,7 +2479,7 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
         antes['xml_itens'] = [None] * (len(xml_res['corrigidas']) + len(xml_res['sem_xml']) + len(xml_res['divergentes']) + len(xml_res['canceladas']))
         antes['c100sem'], antes['vlmerc'] = det_c100sem(L), det_vlmerc(L)      # o que sobrou depois dos itens pelo XML
     for fix in (_fix_extemp, _fix_cpf, _fix_c100, _fix_c175dup, _fix_mdup, _fix_msoma, _fix_codrec, _fix_natureza, _fix_dev98, _fix_m105, _fix_m410, _fix_cta,
-                _fix_0500, _fix_cta_itens, _fix_cta_m400, _fix_c100sem, _fix_0200_sem, _fix_a100sem, _fix_aliq_lc224,
+                _fix_0500, _fix_cta_itens, _fix_cta_m400, _fix_c100sem, _fix_0200_sem, _fix_a100sem, _fix_aliq_lc224, _fix_m225dup,
                 _fix_vlmerc, _fix_cst_ent, _fix_cta_rec, _fix_part_mun, _fix_avulsa, _fix_pf, _fix_0900, efd_apuracao.fix_aliq_regime):
         L = fix(L, acoes, pend, ctx)
     # 2.4.56: a apuração é conferida por último, com os documentos já corrigidos (alíquota, itens pelo XML etc.)
@@ -2400,11 +2490,11 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
               'natureza': det_natureza(L), 'm410': det_m410(L), 'cta': det_cta(L), 'contadores': det_contadores(L),
               'cta_item': det_cta_item(L), 'cta_m400': det_cta_m400(L), 'c100sem': det_c100sem(L), 'a100sem': det_a100sem(L),
               'cst_ent': det_cst_ent(L), 'cta_rec': det_cta_rec(L), 'part_mun': det_part_mun(L), 'avulsa': det_avulsa(L), 'r0900': [], 'vlmerc': det_vlmerc(L), 'extemp': det_extemp(L), 'pf': det_pf(L), 'aliq_regime': efd_apuracao.det_aliq_regime(L), 'apuracao': efd_apuracao.det_apuracao(L),
-              'dev98': det_dev98(L), 'codrec': det_codrec(L), 'aliq_lc224': det_aliq_lc224(L)}
+              'dev98': det_dev98(L), 'codrec': det_codrec(L), 'aliq_lc224': det_aliq_lc224(L), 'm225dup': det_m225dup(L)}
     pva_cat = (pva or {}).get('por_cat', {})
     dup_total = pva_cat.get('dup')
     cats = []
-    for cid in ('xml_itens', 'aliq_regime', 'aliq_lc224', 'apuracao', 'cpf', 'c100', 'c175dup', 'mdup', 'msoma', 'natureza', 'm105', 'm410', 'cta', 'cta_item', 'cta_m400', 'c100sem', 'a100sem', 'vlmerc', 'dev98', 'codrec', 'cst_ent', 'cta_rec', 'part_mun', 'avulsa', 'pf', 'extemp', 'r0900', 'contadores'):
+    for cid in ('xml_itens', 'aliq_regime', 'aliq_lc224', 'm225dup', 'apuracao', 'cpf', 'c100', 'c175dup', 'mdup', 'msoma', 'natureza', 'm105', 'm410', 'cta', 'cta_item', 'cta_m400', 'c100sem', 'a100sem', 'vlmerc', 'dev98', 'codrec', 'cst_ent', 'cta_rec', 'part_mun', 'avulsa', 'pf', 'extemp', 'r0900', 'contadores'):
         if cid == 'xml_itens' and not xml_res:
             continue
         titulo, cor = TITULOS[cid]
@@ -2430,6 +2520,9 @@ def corrigir_efd(texto, pva=None, nome_arquivo='sped.txt', hoje='', conta_ajuste
             achados = len(antes['vlmerc'])
             corrigidos = len(a_cat)
             achados = max(achados, corrigidos)        # 2.6.6: inclui as NFC-e que ganharam C175 nesta mesma correção
+        elif cid == 'm225dup':
+            corrigidos = len([a for a in a_cat if a['tipo'] == 'removido'])
+            achados = max(len(antes['m225dup']), corrigidos)
         elif cid == 'aliq_lc224':
             achados = len(antes['aliq_lc224'])
             corrigidos = len([a for a in a_cat if a['registro'] in ('C170', 'C175')])
@@ -2588,6 +2681,8 @@ _EXPLICA = {
               'CST 50 nos itens (crédito da devolução de venda tributada — Leis 10.637/2002 e 10.833/2003, art. 3º, VIII) e o M105/M505 com CST 98 juntado ao CST 50 da mesma natureza. O valor do crédito não muda.'),
     'codrec': ('O código de receita do M205/M605 tem 6 dígitos (Tabelas 4.4.1 e 4.4.2) e depende do campo do M200/M600: 08 = não cumulativo, 12 = cumulativo.',
                'Campo 08: PIS 6912-01 e COFINS 5856-01. Campo 12: PIS 8109-02 e COFINS 2172-01.'),
+    'm225dup': ('O PVA recusa dois detalhamentos M225/M625 com a mesma chave (CST, alíquota, descrição/chave da nota, conta e informação complementar) e um controle de crédito 1100/1500 do próprio período todo zerado.',
+                'Os detalhamentos repetidos foram somados no primeiro (valor e base); o total do M220/M620 não muda. O 1100/1500 do período que ficou zerado saiu, com os 1101/1102.'),
     'aliq_lc224': ('O Domínio gravou a redução linear da LC 224/2025 (10% da alíquota básica: 0,1650/0,7600) direto no item, com CST 02 na venda e CST 50 na compra. O PVA não aceita essa alíquota no documento.',
                    'Os itens são de alíquota zero: na venda (C170/C175) o CST passou para 06, sem base, alíquota nem valor, e a receita foi para o M400/M800 do CST 06 (natureza pelo NCM; NFC-e sem NCM: 918). '
                    'Na compra o CST passou para 73 (aquisição a alíquota zero), sem crédito, e o crédito (M100/M105) foi refeito. Os 10% não se perdem: foram para a redução linear da LC 224 '
