@@ -1017,6 +1017,12 @@
       </div>
 
       <div class="view" id="view-admin-corrigir-efd" hidden>
+        <div class="cc-abas" role="tablist">
+          <button class="cc-aba on" data-cc-aba="corretor"><svg viewBox="0 0 24 24"><path d="M12 9v4M12 16.5h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M10.3 4.2L2.9 17a1.8 1.8 0 001.55 2.7h15.1A1.8 1.8 0 0021.1 17L13.7 4.2a1.8 1.8 0 00-3.4 0z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Correção da EFD</button>
+          <button class="cc-aba" data-cc-aba="creditos"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="18" cy="16" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16.6 16l1 1 1.9-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Controle de Créditos<em>NOVO</em></button>
+        </div>
+        <div id="ccAbaCreditos" hidden></div>
+        <div id="ccAbaCorretor">
         <div class="fiscal-bar">
           <button class="act inv-export" id="btnCorrEfdPick">Selecionar SPED da EFD-Contribuições (.txt)</button>
           <span id="corrEfdNome" style="font-size:12px;color:var(--ink2)"></span>
@@ -1048,6 +1054,7 @@
         <div id="corrEfdMono" class="dif mono" hidden></div>
         <div id="corrEfdVazio" class="fiscal-empty">Escolha o SPED da EFD-Contribuições e, se tiver, o relatório "Pendências de Validação" do PVA. O sistema corrige o que é mecânico, registra cada ação e mostra tudo, separado por tipo de erro.</div>
         <iframe id="corrEfdFrame" hidden style="width:100%;height:900px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>
+        </div>
       </div>
       <div class="view" id="view-fiscal-manifestacao" hidden>
         <div class="mn-hd">
@@ -1947,6 +1954,7 @@
   <script src="giam.js"></script>
   <script src="dfe-notas.js"></script>
   <script src="mit.js"></script>
+  <script src="creditos.js"></script>
   <script src="xml_corretor.js"></script>
   <script src="beneficios.js"></script>
   <script src="menu-grupos.js"></script>

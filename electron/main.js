@@ -5671,6 +5671,51 @@ ipcMain.handle('admin:loteSalvar', async (_evt, { arquivo }) => {
   try { fs.copyFileSync(arquivo, save.filePath); return { ok: true, path: save.filePath }; } catch (e) { return { error: String(e.message || e) }; }
 });
 
+// 2.6.10 — Controle de Créditos (submódulo da Correção da EFD-Contribuições): 1100/1500 do mês atual × mês anterior
+let credSaida = null;
+ipcMain.handle('admin:credPick', async (_evt, { titulo, caminho } = {}) => {
+  const bloq = _soAdmin(); if (bloq) return bloq;
+  let p = null, nomeExib = null;
+  if (caminho) {               // a EFD que acabou de sair do Corretor (arquivo temporário do próprio sistema)
+    if (!/^fc_efdcorr_\d+\.txt$/.test(path.basename(caminho)) || path.dirname(path.resolve(caminho)) !== path.resolve(os.tmpdir()) || !fs.existsSync(caminho)) {
+      return { error: 'A EFD corrigida não está mais disponível: corrija de novo ou escolha o arquivo.' };
+    }
+    p = caminho;
+  } else {
+    const r = await dialog.showOpenDialog(mainWindow, { title: titulo || 'EFD-Contribuições', properties: ['openFile'], filters: [{ name: 'EFD-Contribuições', extensions: ['txt'] }] });
+    if (r.canceled || !r.filePaths.length) return { canceled: true };
+    p = r.filePaths[0];
+  }
+  try {
+    const fd = fs.openSync(p, 'r'); const buf = Buffer.alloc(400); fs.readSync(fd, buf, 0, 400, 0); fs.closeSync(fd);
+    const l0 = buf.toString('latin1').split(/\r?\n/)[0].split('|');
+    if (l0[1] !== '0000' || l0.length < 10) return { error: 'Esse arquivo não parece uma EFD-Contribuições (registro 0000).' };
+    return { path: p, nome: nomeExib || path.basename(p), empresa: l0[8] || '', cnpj: l0[9] || '', ini: l0[6] || '', retificadora: l0[3] === '1' };
+  } catch (e) { return { error: String(e.message || e) }; }
+});
+ipcMain.handle('admin:credRodar', async (_evt, { anterior, atual, corrigir }) => {
+  const bloq = _soAdmin(); if (bloq) return bloq;
+  if (!anterior || !atual || !fs.existsSync(anterior) || !fs.existsSync(atual)) return { error: 'Escolha a EFD do mês anterior e a do mês atual.' };
+  const stamp = Date.now();
+  const jsonOut = path.join(os.tmpdir(), `fc_cred_${stamp}.json`);
+  const saida = corrigir ? path.join(os.tmpdir(), `fc_cred_${stamp}.txt`) : null;
+  try {
+    await runFiscal(['efd-creditos', '--anterior', anterior, '--atual', atual, '--json', jsonOut, ...(saida ? ['--saida', saida] : [])], jsonOut);
+    const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+    if (res.erro) return { error: res.erro };
+    if (saida) { if (credSaida && credSaida !== saida) fs.unlink(credSaida, () => {}); credSaida = saida; }
+    return { ok: true, res };
+  } catch (e) { return { error: String(e.message || e) }; }
+});
+ipcMain.handle('admin:credSalvar', async (_evt, { nomeOriginal }) => {
+  const bloq = _soAdmin(); if (bloq) return bloq;
+  if (!credSaida || !fs.existsSync(credSaida)) return { error: 'Corrija de novo antes de baixar.' };
+  const base = String(nomeOriginal || 'efd.txt').replace(/\.txt$/i, '').replace(/_corrigido$/i, '');
+  const save = await dialog.showSaveDialog(mainWindow, { title: 'Salvar EFD-Contribuições com o controle de créditos acertado', defaultPath: `${base}_creditos.txt`, filters: [{ name: 'EFD-Contribuições', extensions: ['txt'] }] });
+  if (save.canceled || !save.filePath) return { canceled: true };
+  try { fs.copyFileSync(credSaida, save.filePath); return { ok: true, path: save.filePath }; } catch (e) { return { error: String(e.message || e) }; }
+});
+
 ipcMain.handle('fiscal:efdCorrigirSalvar', async (_evt, corrigidoPath, nomeOriginal) => {
   if (!corrigidoPath || !fs.existsSync(corrigidoPath)) return { error: 'Arquivo corrigido não encontrado. Rode a correção de novo.' };
   const base = String(nomeOriginal || 'sped.txt').replace(/\.txt$/i, '');

@@ -5643,6 +5643,7 @@ function bindCorrigirEfd() {
     frame.srcdoc = res.painelHtml;
     est.html = res.painelHtml;
     est.corrigido = res.corrigidoPath;
+    window._efdCorrigida = { path: res.corrigidoPath, nome: nome(est.sped) };   // 2.6.10: o Controle de Créditos pode usar como mês atual
     est.empresa = res.resumo?.empresa?.nome || '';
     $('#btnCorrEfdBaixar').disabled = false;
     $('#btnCorrEfdHtml').disabled = false;

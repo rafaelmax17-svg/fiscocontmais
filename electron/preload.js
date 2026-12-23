@@ -376,6 +376,9 @@ contextBridge.exposeInMainWorld('fiscocont', {
     efdCorrigir: (spedPath, pvaPath, contaAjuste, contaUso, contaEntrada, itensSem, incluir0500, incluir0900, xmls, nfce918) => ipcRenderer.invoke('fiscal:efdCorrigir', spedPath, pvaPath || null, contaAjuste || '', contaUso || '', contaEntrada || '', !!itensSem, !!incluir0500, !!incluir0900, Array.isArray(xmls) ? xmls : [], !!nfce918),
     pickXmlsSaida: () => ipcRenderer.invoke('fiscal:pickXmlsSaida'),
     efdCorrigirSalvar: (corrigidoPath, nomeOriginal) => ipcRenderer.invoke('fiscal:efdCorrigirSalvar', corrigidoPath, nomeOriginal),
+    credPick: (o) => ipcRenderer.invoke('admin:credPick', o || {}),
+    credRodar: (o) => ipcRenderer.invoke('admin:credRodar', o || {}),
+    credSalvar: (o) => ipcRenderer.invoke('admin:credSalvar', o || {}),
     export: (fmt, payload) => ipcRenderer.invoke('fiscal:export', { fmt, payload }),
   },
   admin: {

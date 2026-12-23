@@ -3706,6 +3706,20 @@ def main(argv):
         print('Relatório do cliente gerado')
         return 0
 
+    if modo == 'efd-creditos':                    # 2.6.10: Controle de Créditos (1100/1500 do mês atual × mês anterior)
+        args = argv[1:]
+
+        def optk(name, default=None):
+            return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
+        jsn = optk('--json', 'creditos.json')
+        try:
+            import efd_creditos as _cr
+            _cr.rodar(optk('--anterior'), optk('--atual'), jsn, optk('--saida'))
+        except Exception as e:
+            _out(jsn, json.dumps({'erro': f'Não consegui conferir os créditos: {e}'}, ensure_ascii=False))
+            return 1
+        return 0
+
     if modo == 'efd-corrigir':
         if len(argv) < 2:
             print('uso: fiscal_core.py efd-corrigir ARQUIVO.txt [--pva ERROS.pdf] --saida CORRIGIDO.txt [--painel-html relatorio.html] [--json resumo.json]'); return 1
