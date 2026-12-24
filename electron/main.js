@@ -284,6 +284,8 @@ app.whenReady().then(() => {
 
   updater.initAutoUpdate(() => mainWindow);
   setTimeout(() => updater.checkNow(), 15000); // não compete com a abertura do app
+  // 2.6.11: e procura de novo a cada 1 hora — quem deixa o sistema aberto por dias também recebe a versão nova
+  setInterval(() => { if (!(updater.temAtualizacao && updater.temAtualizacao())) updater.checkNow(); }, 60 * 60 * 1000);
 
   // achado real (Rafael, 30/09): NÃO começa por um tempo fixo chutado —
   // a tela só está pronta pra RECEBER o balão depois que registra o
@@ -482,10 +484,16 @@ ipcMain.handle('auth:login', async (_evt, { email, senha, salvar, usarSalva } = 
   sessionLocked = !!r.trocarSenha;     // senha provisória: nada funciona até a pessoa criar a própria senha
   license.marcarUsuario(r.email);
   if (r.perfil === 'admin' && !r.trocarSenha) integra.iniciarRobo().catch(() => {});   // só liga se a chave estiver neste computador
+  if (!r.trocarSenha) {
+    try { avisoDesc.vigiar((d) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('avisoDesc:mudou', d); }); } catch (_) {}
+  }
   return { ok: true, role: r.perfil, aviso: r.aviso || '', sessao: _sessaoPublica() };
 });
-ipcMain.handle('auth:logout', () => { fechamento.parar(); integra.pararRobo(); auth.logout(); sessionRole = null; sessionLocked = false; return { ok: true }; });
+ipcMain.handle('auth:logout', () => { fechamento.parar(); integra.pararRobo(); avisoDesc.parar(); auth.logout(); sessionRole = null; sessionLocked = false; return { ok: true }; });
 ipcMain.handle('auth:sessao', () => _sessaoPublica());
+ipcMain.handle('avisoDesc:atual', () => avisoDesc.atual());
+ipcMain.handle('avisoDesc:salvar', async (_evt, o) => { try { return await avisoDesc.salvar(o || {}); } catch (e) { return { error: String(e.message || e) }; } });
+ipcMain.handle('avisoDesc:remover', async () => { try { return await avisoDesc.remover(); } catch (e) { return { error: String(e.message || e) }; } });
 ipcMain.handle('auth:travar', () => { if (sessionRole) sessionLocked = true; return { ok: true }; });
 ipcMain.handle('auth:destravar', async (_evt, senha) => {
   if (!sessionRole) return { ok: false, erro: 'Sessão encerrada. Entre de novo.' };
@@ -497,6 +505,7 @@ ipcMain.handle('auth:destravar', async (_evt, senha) => {
 ipcMain.handle('auth:trocarSenha', async (_evt, { nova, salvar } = {}) => {
   const r = await auth.trocarSenha(app.getPath('userData'), nova, salvar);
   if (r.ok) sessionLocked = false;
+  if (r.ok) { try { avisoDesc.vigiar((d) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('avisoDesc:mudou', d); }); } catch (_) {} }
   return r;
 });
 ipcMain.handle('auth:conectado', async () => ({ ok: await auth.conectado() }));
@@ -760,6 +769,7 @@ ipcMain.handle('dctf:abrir', (_evt, { caminho }) => _reinf(async () => {
 }));
 // MIT · PIS e COFINS (2.4.26): EFD-Contribuições → MIT pela Receita, em nome do procurador (e-CPF); o robô do Admin atende
 const mitMod = require('./mit');
+const avisoDesc = require('./aviso_desc');   // 2.6.11: aviso de descontinuação programada
 mitMod.init({ userData: () => app.getPath('userData'), notificar: _notifica, runFiscal: (args, out) => runFiscal(args, out) });
 const _mit = async (fn) => {
   if (!mitMod.podeUsar()) return { error: 'Sem acesso ao módulo MIT.' };

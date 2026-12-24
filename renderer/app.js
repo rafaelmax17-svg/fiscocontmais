@@ -5043,7 +5043,13 @@ async function loadUsuarios() {
   const nDesc = equipe.filter((u) => u.descontinuado).length;
   const barraDesc = equipe.length ? `<div class="usr-desc-bar"><div><b>Sistema para a equipe:</b> ${nDesc === 0 ? 'liberado para todos' : nDesc === equipe.length ? 'descontinuado para todos' : `descontinuado para ${nDesc} de ${equipe.length}`}<small>Quem estiver descontinuado não entra no sistema de forma alguma (nem em versões antigas) e vê a mensagem da Liddera. Você (Admin) continua usando.</small></div>
       <div>${nDesc < equipe.length ? '<button class="desc" id="usrDescTodos">Descontinuar para toda a equipe</button>' : ''}${nDesc ? ' <button class="on" id="usrReatTodos">Reativar para toda a equipe</button>' : ''}</div></div>` : '';
-  box.innerHTML = barraDesc + `<table class="lic-table usr-table"><thead><tr><th>Usuário</th><th>Perfil / módulos</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${linhas}</tbody></table>`;
+  // 2.6.11: aviso de descontinuação programada (avisa antes; não bloqueia)
+  window._avdEquipe = () => equipe.map((u) => ({ uid: u.uid, nome: u.nome, email: u.email }));
+  const avd = window._avisoDescAtual ? window._avisoDescAtual() : null;
+  const barraAviso = equipe.length ? `<div class="usr-desc-bar avd-bar"><div><b>📣 Aviso de descontinuação:</b> ${avd ? `ligado · ${avd.data ? `data prevista ${avd.data.split('-').reverse().join('/')}` : 'em breve'} · ${avd.alvo === 'usuarios' ? `${(avd.uids || []).length} usuário(s)` : 'toda a equipe'}` : 'desligado'}
+      <small>Avisa a equipe antes (faixa no topo e janela uma vez por dia, com contagem regressiva). Não bloqueia ninguém: o bloqueio continua sendo o botão Descontinuar.</small></div>
+      <div><button class="avd-ub" id="usrAvisoDesc">${avd ? 'Editar aviso' : 'Avisar descontinuação'}</button></div></div>` : '';
+  box.innerHTML = barraAviso + barraDesc + `<table class="lic-table usr-table"><thead><tr><th>Usuário</th><th>Perfil / módulos</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${linhas}</tbody></table>`;
   const emMassa = async (desc) => {
     const alvo = equipe.filter((u) => u.descontinuado !== desc);
     if (desc && !confirm(`Descontinuar o sistema para ${alvo.length} pessoa(s) da equipe? Todos saem na hora e não conseguem mais entrar. Você continua usando.`)) return;
@@ -5053,6 +5059,8 @@ async function loadUsuarios() {
     toast(erros ? `${alvo.length - erros} ok, ${erros} com erro.` : (desc ? 'Sistema descontinuado para toda a equipe.' : 'Sistema reativado para toda a equipe.'), !!erros);
     loadUsuarios();
   };
+  { const ba = $('#usrAvisoDesc'); if (ba) ba.onclick = () => window._avisoDescAbrirAdmin && window._avisoDescAbrirAdmin(window._avdEquipe()); }
+  window._avdUsuarios = () => { if (!$('#usrAvisoDesc')) return; loadUsuarios(); window._avdUsuarios = null; };
   { const b1 = $('#usrDescTodos'); if (b1) b1.onclick = () => emMassa(true); const b2 = $('#usrReatTodos'); if (b2) b2.onclick = () => emMassa(false); }
   box.querySelectorAll('.usr-perfil').forEach((s2) => s2.addEventListener('change', async () => {
     const x = await window.fiscocont.usuarios.alterar(s2.dataset.uid, { perfil: s2.value, modulos: null });

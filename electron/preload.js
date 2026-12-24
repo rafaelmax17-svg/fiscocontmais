@@ -16,6 +16,12 @@ contextBridge.exposeInMainWorld('fiscocont', {
     primeiroAcesso: (email, senha) => ipcRenderer.invoke('auth:primeiroAcesso', { email, senha }),
     onMudou: (cb) => ipcRenderer.on('auth:mudou', (_e, d) => cb(d)),
   },
+  avisoDesc: {                                                   // 2.6.11: aviso de descontinuação programada
+    atual: () => ipcRenderer.invoke('avisoDesc:atual'),
+    salvar: (o) => ipcRenderer.invoke('avisoDesc:salvar', o || {}),
+    remover: () => ipcRenderer.invoke('avisoDesc:remover'),
+    onMudou: (cb) => ipcRenderer.on('avisoDesc:mudou', (_e, d) => cb(d)),
+  },
   usuarios: {
     listar: () => ipcRenderer.invoke('admin:usuariosListar'),
     cadastrar: (dados) => ipcRenderer.invoke('admin:usuarioCadastrar', dados),
