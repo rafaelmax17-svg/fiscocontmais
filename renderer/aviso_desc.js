@@ -4,6 +4,7 @@
   const api = () => window.fiscocont && window.fiscocont.avisoDesc;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const LID = 'img/liddera-logo-branca.png';
+  const LID_COR = 'img/liddera-logo-cor.png';       // faixa amarela (2.6.12): logo colorida, sem fundo branco
   let AV = null;
 
   const hoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -28,7 +29,7 @@
     const quem = av.admin && !previa ? `<small class="avd-quem">${av.paraEquipe ? '' : 'prévia · '}visível para ${av.alvo === 'usuarios' ? `${(av.uids || []).length} usuário(s)` : 'toda a equipe'} · <a data-avd-editar>editar</a></small>` : '';
     return `<div class="avd-faixa ${urg ? 'urg' : ''}"><div class="avd-ic">${urg ? '⚠' : '📣'}</div>
       <div class="avd-tx">${urg ? '<b>Faltam poucos dias.</b> ' : '<b>Aviso da Liddera:</b> '}${texto(av)}${urg ? ' Termine o que estiver fazendo e salve seus relatórios.' : ''}${quem}</div>
-      <div class="avd-cont">${cont}</div><img src="${LID}" alt="Liddera">
+      <div class="avd-cont">${cont}</div><img src="${LID_COR}" alt="Liddera">
       ${urg || previa ? '' : '<button class="avd-x" data-avd-fechar title="Fechar até amanhã">✕</button>'}</div>`;
   }
 
@@ -39,7 +40,11 @@
     const n = dias(AV.data);
     const urg = n != null && n <= 3;
     if (!urg && ls.get('avd_fechado') === `${hoje()}|${AV.em}`) { if (w) w.remove(); return; }
-    if (!w) { w = document.createElement('div'); w.id = 'avdFaixa'; main.insertBefore(w, main.firstChild); }
+    if (!w) {
+      w = document.createElement('div'); w.id = 'avdFaixa';
+      const topo = main.querySelector('header.topbar');
+      if (topo) topo.insertAdjacentElement('afterend', w); else main.insertBefore(w, main.firstChild);
+    }
     w.innerHTML = faixaHtml(AV);
     const x = w.querySelector('[data-avd-fechar]');
     if (x) x.onclick = () => { ls.set('avd_fechado', `${hoje()}|${AV.em}`); w.remove(); };
