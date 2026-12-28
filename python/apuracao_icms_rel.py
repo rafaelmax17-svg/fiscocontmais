@@ -62,6 +62,9 @@ TIPO_4_E111 = {'0': 'Outros débitos', '1': 'Estorno de créditos', '2': 'Outros
 SECAO_E111 = {'0': ('Ajustes a débito', 'VL_TOT_AJ_DEBITOS'), '1': ('Estornos de créditos', 'VL_ESTORNOS_CRED'),
               '2': ('Ajustes a crédito', 'VL_TOT_AJ_CREDITOS'), '3': ('Estornos de débitos', 'VL_ESTORNOS_DEB'),
               '4': ('Deduções', 'VL_TOT_DED'), '5': ('Débitos especiais', 'DEB_ESP'), '9': ('Controle extra-apuração', None)}
+# Tabela 5.3 (ajustes de documento fiscal, C197/D197): o 3º caractere é o TIPO do ajuste e o 4º o tipo de apuração —
+# ao contrário da 5.1.1 (E111). 2.6.13: o relatório lia o 4º caractere e mostrava, ex., o RO40000002 (débito de diferencial
+# de alíquota) como "crédito por entradas".
 TIPO_4_C197 = {'0': 'Crédito por entradas', '1': 'Outros créditos', '2': 'Estorno de débitos', '3': 'Débito por saídas', '4': 'Outros débitos',
                '5': 'Estorno de créditos', '6': 'Informativo', '7': 'Outras obrigações', '8': 'Outras obrigações', '9': 'Informativo'}
 
@@ -166,7 +169,7 @@ def gerar_html(r, logo='', exportar=False):
     if r['docs']:
         g = defaultdict(list)
         for d in r['docs']:
-            g[d['cod'][3:4]].append(d)
+            g[d['cod'][2:3]].append(d)                 # 3º caractere = tipo do ajuste (Tabela 5.3)
         for t4, itens in sorted(g.items()):
             itens.sort(key=lambda d: (d['cod'], re.sub(r'\D', '', d['dt'])[4:8] + re.sub(r'\D', '', d['dt'])[2:4] + re.sub(r'\D', '', d['dt'])[:2], d['num']))
             por_cod = defaultdict(float)
@@ -175,7 +178,7 @@ def gerar_html(r, logo='', exportar=False):
                 por_cod[d['cod']] += d['valor']
                 trs += (f'<tr><td>{_e(d["num"])}</td><td>{_dt(d["dt"])}</td><td>{_e(d["serie"])}</td><td>{_e(d["mod"])}</td>'
                         f'<td>{"Entrada" if d["oper"] == "0" else "Saída"}</td><td class="cd">{_e(d["cod"])}</td>'
-                        f'<td><b>{_e(tab.get(d["cod"], ""))}</b><small>{_e(d["desc"])}</small></td><td class="r">{_brl(d["valor"])}</td></tr>')
+                        f'<td><b>{_e(tab.get(d["cod"], "") or (TAB53_RO.get(d["cod"], "") if cab.get("uf") == "RO" else ""))}</b><small>{_e(d["desc"])}</small></td><td class="r">{_brl(d["valor"])}</td></tr>')
             trs += ''.join(f'<tr class="sub"><td colspan="7">Total do código {_e(cd)} · {sum(1 for d in itens if d["cod"] == cd)} documento(s)</td><td class="r">{_brl(v)}</td></tr>'
                            for cd, v in sorted(por_cod.items()))
             tot = sum(d['valor'] for d in itens)
@@ -243,6 +246,8 @@ T3_PVA = {'0': '0 - ICMS (Operações próprias)', '1': '1 - ICMS - Substituiç�
 # descrição oficial (tabela 5.3 da SEFIN-RO) dos códigos de ajuste de documento fiscal já conferidos; os demais usam o texto do C197
 TAB53_RO = {'RO00000001': 'Crédito de ICMS pela aquisição de mercadoria de microempresa ou empresa de pequeno porte optante pelo Simples Nacional - Lei Complementar',
             'RO10000038': 'Crédito Presumido - Item 19 - Parte 2 - Anexo IV - Valor a crédito'}
+APUR_C197 = {'0': '0 - ICMS (Operações próprias)', '1': '1 - ICMS - Substituição Tributária', '3': '3 - Sub-apuração', '4': '4 - Sub-apuração',
+             '5': '5 - Sub-apuração'}
 C197_GRUPOS = [('cred', ('0', '1', '2'), 'DEMONSTRATIVO DOS AJUSTES A CRÉDITO - provenientes de documentos fiscais', 'TOTAIS DE AJUSTES A CRÉDITO',
                 ['0 - Crédito por entradas', '1 - Outros créditos', '2 - Estorno de débitos']),
                ('deb', ('3', '4', '5'), 'DEMONSTRATIVO DOS AJUSTES A DÉBITO - provenientes de documentos fiscais', 'TOTAIS DE AJUSTES A DÉBITO',
@@ -293,10 +298,10 @@ def gerar_html_pva(r, imprimir=False):
     def dem_c197():
         out = ''
         for _, t4s, tit, tot_rot, dec in C197_GRUPOS:
-            itens = [d for d in r['docs'] if d['cod'][3:4] in t4s]
+            itens = [d for d in r['docs'] if d['cod'][2:3] in t4s]     # 3º caractere = tipo do ajuste (Tabela 5.3)
             if not itens:
                 continue
-            t3 = itens[0]['cod'][2:3]
+            t4 = itens[0]['cod'][3:4]                                   # 4º caractere = tipo de apuração
             ordem = {}
             for d in itens:
                 ordem.setdefault(d['cod'], len(ordem))
@@ -313,7 +318,7 @@ def gerar_html_pva(r, imprimir=False):
             sub = ''.join(f'<tr class="b"><td colspan="4">{tot_rot} POR CÓDIGO: {_e(cd)}</td><td class="r">{_brl(v)}</td></tr>' for cd, v in soma.items() if cont[cd] > 1)
             out += (f'<table class="g"><tr class="h"><td colspan="5">{tit}</td></tr>'
                     f'<tr class="dc"><td colspan="5"><table class="dec"><tr><td rowspan="2">Decodificação do código de ajuste</td><td>3º Caracter</td><td>4º Caracter</td></tr>'
-                    f'<tr><td>{_e(T3_PVA.get(t3, t3))}</td><td>{"<br>".join(dec)}</td></tr></table></td></tr>'
+                    f'<tr><td>{"<br>".join(dec)}</td><td>{_e(APUR_C197.get(t4, t4))}</td></tr></table></td></tr>'
                     f'<tr class="h2"><td>Nº Documento</td><td>Data Emissão</td><td>Série</td><td>Código do Ajuste</td><td class="r">Valor do Ajuste</td></tr>'
                     f'<tr class="h2"><td colspan="3">Descrição do Ajuste</td><td>Entrada ou Saída</td><td>Modelo</td></tr>{rows}{sub}'
                     f'<tr class="b"><td colspan="4">{tot_rot}</td><td class="r">{_brl(sum(soma.values()))}</td></tr></table>')
