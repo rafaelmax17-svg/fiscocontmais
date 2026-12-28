@@ -1068,11 +1068,15 @@ def conferencia(sped, xml_paths, tol=0.02, situ=None):
 # --------------------------------------------------------------------------- #
 # Logo + componentes visuais
 # --------------------------------------------------------------------------- #
-def _logo_uri():
+def _logo_uri(branca=False):
     cand = os.environ.get('FISCOCONT_LOGO') or ''
     if not cand or not os.path.exists(cand):
         here = os.path.dirname(os.path.abspath(__file__))
         cand = os.path.join(here, '..', 'assets', 'liddera-logo.png')
+    if branca:                      # 2.6.12: logo sem o círculo branco, texto em branco — para cabeçalho escuro
+        alt = os.path.join(os.path.dirname(cand), 'liddera-logo-branca.png')
+        if os.path.exists(alt):
+            cand = alt
     try:
         with open(cand, 'rb') as fh:
             return 'data:image/png;base64,' + base64.b64encode(fh.read()).decode('ascii')
@@ -3971,7 +3975,7 @@ def main(argv):
         if '--dashboard-html' in args:
             if '--cliente' in args:   # modelo do cliente (exportação HTML/PDF); a tela do sistema segue com o dashboard atual
                 import dashboard_cliente
-                _out(opt('--dashboard-html', 'dashboard.html'), dashboard_cliente.gerar(sped, _logo_uri()))
+                _out(opt('--dashboard-html', 'dashboard.html'), dashboard_cliente.gerar(sped, _logo_uri(branca=True)))
             else:
                 _out(opt('--dashboard-html', 'dashboard.html'), gerar_dashboard_sped_html(sped))
             print('Dashboard HTML gerado')

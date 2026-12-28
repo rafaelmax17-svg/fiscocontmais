@@ -4,8 +4,8 @@
 Mostra o mesmo conteúdo dos "Registros Fiscais da Apuração do ICMS" do PVA — E110 (operações próprias), demonstrativos
 dos ajustes E111 por tipo (3º e 4º caracteres do código), ajustes de documentos fiscais (C197/D197) por nota e por código,
 obrigações a recolher (E116) e, quando houver, ICMS-ST (E200/E210/E220/E250) e DIFAL/FCP (E300/E310/E316) — com a
-identidade do FiscoCont+/Liddera. NÃO reproduz o relatório oficial: não leva recibo, assinatura nem hash do PVA e diz no
-rodapé que foi gerado pelo FiscoCont+ a partir do arquivo.
+identidade do FiscoCont+/Liddera. NÃO reproduz o relatório oficial: não leva recibo, assinatura nem hash do PVA (o modelo
+do sistema vai para o cliente com o rodapé da Liddera; o modelo "pva", que imita o layout oficial, mantém o aviso e não é usado pela tela).
 """
 import os
 import re
@@ -224,7 +224,7 @@ function p(t){if(!t0)t0=t;var k=Math.min(1,(t-t0)/900);k=1-Math.pow(1-k,3);el.te
 <div class="wr"><div class="kp">{k_html}</div>
 <section class="card an"><h3>Apuração do ICMS · período de {per}<span class="tg">E110</span></h3><table><tr><th>Descrição</th><th class="r">Valor (R$)</th></tr>{linhas}</table></section>
 {dem}{docs_html}{ob_html}{st_html}
-<div class="ft">Relatório gerado pelo FiscoCont+ a partir do arquivo do SPED Fiscal ({_e(r["arquivo"])}). Não substitui o relatório oficial do PVA da EFD ICMS/IPI.</div></div>{js}</body></html>'''
+<div class="ft">Liddera | Inteligência em Negócios Ltda · www.lidderacont.com.br</div></div>{js}</body></html>'''
 
 
 # ------------------------------------------------------------------ modelo do PVA (mesmo layout dos "Registros Fiscais da Apuração do ICMS")
@@ -347,7 +347,7 @@ def main_cli(argv):
             logo = ''
             try:
                 import __main__ as _m
-                logo = _m._logo_uri() if hasattr(_m, '_logo_uri') else ''
+                logo = _m._logo_uri(branca=True) if hasattr(_m, '_logo_uri') else ''   # cabeçalho escuro: logo sem fundo branco
             except Exception:  # noqa: BLE001
                 pass
             if opt('--logo-arquivo') and os.path.exists(opt('--logo-arquivo')):

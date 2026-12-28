@@ -253,7 +253,7 @@ body{margin:0;background:#eef1f7;font-family:Inter,'Segoe UI',system-ui,-apple-s
 .band{background:radial-gradient(700px 300px at 85% 0%,#f07a2e40,transparent 60%),radial-gradient(600px 400px at 10% 120%,#4f6bd860,transparent 60%),linear-gradient(135deg,#161d45,#25336b);padding:30px 0 92px;color:#fff}
 .in,.wrap,.bento{width:1180px;margin:0 auto}
 .top{display:flex;justify-content:space-between;align-items:center}
-.brand{display:flex;gap:14px;align-items:center}.brand img{width:50px;height:50px;border-radius:14px;background:#fff;padding:6px}
+.brand{display:flex;gap:14px;align-items:center}.brand img{height:50px;width:auto;display:block}
 .brand b{font-size:18px;display:block}.brand span{font-size:12.5px;color:#aab4dd}
 .per{text-align:right;font-size:12.5px;color:#aab4dd}.per b{display:block;color:#fff;font-size:15px}
 .emp{margin:30px 0 10px;display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
@@ -310,7 +310,9 @@ td.v{text-align:right;font-weight:700;color:#1f2a5a;white-space:nowrap}td.p{text
 .dseg{animation:dseg .9s cubic-bezier(.2,.8,.2,1) both}
 .gval{stroke-dasharray:100;animation:gdraw 1.2s cubic-bezier(.2,.8,.2,1) .4s both}
 .gdot{transform-box:fill-box;transform-origin:center;animation:pop .4s ease 1.4s both}
-@media print{*{animation:none!important}body{zoom:.92}.c,.card,.st,.sec,tr{break-inside:avoid}.wrap{padding-bottom:0}}
+@page{size:A4 landscape;margin:0}
+@media print{*{animation:none!important}body{zoom:.92;-webkit-print-color-adjust:exact;print-color-adjust:exact}.c,.card,.st,.sec,tr{break-inside:avoid}.wrap{padding-bottom:0}
+.blk{break-inside:avoid;page-break-inside:avoid}.sec{break-after:avoid;page-break-after:avoid}.band{padding-top:22px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 """
 
@@ -538,7 +540,8 @@ def gerar(d, logo=''):
              f'<div class="card anim">{corpo}</div>')
 
     secs = [sec01, sec02, sec03, sec04, sec05]
-    corpo_secs = ''.join(s.replace('class="sec anim"', f'class="sec anim" style="animation-delay:{.35 + i * .08:.2f}s"', 1)
+    # 2.6.12: cada seção (título + conteúdo) fica junta na mesma página do PDF — o título não fica sozinho no fim da página
+    corpo_secs = ''.join('<div class="blk">' + s.replace('class="sec anim"', f'class="sec anim" style="animation-delay:{.35 + i * .08:.2f}s"', 1) + '</div>'
                          for i, s in enumerate(secs))
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Apuração ICMS · {_esc(emp.get('empresa', ''))} · {_esc(comp)}</title><style>{_CSS}</style></head><body>

@@ -2921,6 +2921,9 @@ ipcMain.handle('balancete:exportDreCompleta', async (_evt, { fmt, sugestao, clie
     filters: [{ name: fmt.toUpperCase(), extensions: [fmt] }],
   });
   if (save.canceled || !save.filePath) { fs.unlink(htmlTmp, () => {}); return { canceled: true }; }
+  // 2.6.12: o arquivo leva a extensão do formato escolhido (um PDF salvo como ".html" não abre no cliente)
+  const ext = fmt === 'pdf' ? '.pdf' : '.html';
+  if (path.extname(save.filePath).toLowerCase() !== ext) save.filePath = save.filePath.replace(/\.(pdf|html?)$/i, '') + ext;
 
   try {
     if (fmt === 'html') {
