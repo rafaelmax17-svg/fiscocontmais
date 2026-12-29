@@ -226,6 +226,131 @@ exports.ncmSuspeito = onCall({ timeoutSeconds: 180, memory: '256MiB' }, async (r
   return { suspeitos };
 });
 
+// ------------------------------------------------------------------ Auditoria Tributária do SPED (equipe do Fiscal)
+// NCM de cada produto pela descrição, para a planilha do cliente. Recebe só descrição + NCM (+ descrição oficial do NCM):
+// nada de nome, CNPJ, IE, fornecedor ou nota. Limite de auditorias por mês para o escritório, definido pelo Admin
+// (config_equipe/auditoria_tributaria). Cada produto já analisado fica guardado (ncm_cache) e não é pago de novo.
+const SISTEMA_AUDIT_NCM = `Você é especialista em classificação fiscal de mercadorias pela NCM (Nomenclatura Comum do Mercosul / TIPI), auditando o cadastro de produtos de um comércio brasileiro (supermercado, atacado, loja).
+Recebe uma lista: id (i), descrição do produto (d), NCM informado (n, pode vir vazio) e a descrição oficial desse NCM (nd).
+Devolva SOMENTE os produtos com problema de NCM ou que precisam de confirmação:
+- "ncm": o NCM correto, 8 dígitos, só números. Quando o NCM vier vazio, indique sempre o mais provável pela descrição. Quando não tiver segurança, deixe "" e explique em "confirmar".
+- "conf": "alta" quando a descrição deixa claro o produto e o NCM informado é de outro produto ou de outro subitem bem definido (ex.: pão de forma com NCM de pão de especiarias; ovo de galinha com NCM de ovos de outras aves; sacola de polietileno com NCM de outros plásticos); "media" quando a descrição é genérica ou abreviada demais.
+- "trocado": true só quando o NCM informado é de um produto de categoria totalmente diferente (ex.: alimento com NCM de xampu, escova de dentes ou sabonete; bala com NCM de embalagem) — sinal de que o item da nota foi lançado no código errado. Nos demais casos, false.
+- "motivo": uma frase curta, em português simples, para o cliente: o que é o produto e por que o NCM não serve. Modelos: "Pão de alho; NCM atual é de pão de especiarias." / "Produto alimentício com NCM de xampu." / "Papel-toalha tem NCM próprio.". Não cite inteligência artificial nem a sua análise.
+- "confirmar": só quando a descrição não basta para fechar o NCM (material, composição, se é congelado, se é iogurte ou bebida láctea...). Frase curta dizendo o que olhar no rótulo e qual NCM em cada caso. Senão "".
+Não aponte diferenças discutíveis entre subitens parecidos quando a descrição não permite decidir. Não trate de ICMS, alíquota ou CEST.
+Abreviações comuns: REFRIG = refrigerante, CERV = cerveja, BISC = biscoito, IOG = iogurte, CR = creme, COND = condicionador, DESOD = desodorante, ABS = absorvente, ESC = escova, MORT = mortadela, LING = linguiça, T1 = tipo 1, LT = lata, PET = garrafa plástica, CX = caixa, PCT = pacote, UN/UND = unidade, KG = quilo.
+Responda SOMENTE com JSON válido, sem texto antes ou depois: {"itens":[{"i":0,"ncm":"","conf":"alta","trocado":false,"motivo":"","confirmar":""}]}. Lista vazia se está tudo certo.`;
+
+const _mesAtual = () => new Date(Date.now() - 4 * 3600 * 1000).toISOString().slice(0, 7);     // horário de Rondônia
+const _normDesc = (d) => String(d || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+
+exports.auditoriaNcm = onCall({ timeoutSeconds: 240, memory: '256MiB' }, async (req) => {
+  const quem = await quemChamou(req, false);
+  if (quem.perfil === 'contabil' || (quem.perfil !== 'admin' && Array.isArray(quem.modulos) && quem.modulos.includes('sem-fiscal-audtrib'))) {
+    throw new HttpsError('permission-denied', 'A Auditoria Tributária do SPED não está liberada para você.');
+  }
+  const dados = req.data || {};
+  const cfgRef = db.doc('config_equipe/auditoria_tributaria');
+  const mes = _mesAtual();
+  const usoRef = db.doc(`auditoria_ncm_uso/${mes}`);
+  const lerCfg = async () => {
+    const [c, u] = await Promise.all([cfgRef.get(), usoRef.get()]);
+    const lim = c.exists && Number.isFinite(Number(c.data().limite_mes)) ? Math.max(0, Math.floor(Number(c.data().limite_mes))) : 20;
+    return { limite: lim, usadas: u.exists ? Number(u.data().usadas) || 0 : 0, mes };
+  };
+  // Admin: definir o limite do mês
+  if (dados.definirLimite !== undefined) {
+    if (quem.perfil !== 'admin') throw new HttpsError('permission-denied', 'Só o Admin define o limite.');
+    const n = Math.floor(Number(dados.definirLimite));
+    if (!Number.isFinite(n) || n < 0 || n > 1000) throw new HttpsError('invalid-argument', 'Limite inválido (0 a 1000 por mês).');
+    await cfgRef.set({ limite_mes: n, em: FieldValue.serverTimestamp(), por: quem.email }, { merge: true });
+    return lerCfg();
+  }
+  if (dados.status) return lerCfg();
+  // início de uma auditoria: conta no limite do mês e abre a sessão que libera os blocos deste SPED
+  if (dados.inicio !== undefined) {
+    const total = Math.floor(Number(dados.inicio));
+    if (!Number.isFinite(total) || total < 1) throw new HttpsError('invalid-argument', 'Lista de produtos vazia.');
+    if (total > 4000) throw new HttpsError('invalid-argument', 'Cadastro grande demais para uma auditoria (máximo de 4.000 produtos).');
+    const sessaoRef = db.collection('auditoria_ncm_sessao').doc();
+    const r = await db.runTransaction(async (tx) => {
+      const [c, u] = await Promise.all([tx.get(cfgRef), tx.get(usoRef)]);
+      const lim = c.exists && Number.isFinite(Number(c.data().limite_mes)) ? Math.max(0, Math.floor(Number(c.data().limite_mes))) : 20;
+      const usadas = u.exists ? Number(u.data().usadas) || 0 : 0;
+      if (usadas >= lim && quem.perfil !== 'admin') return { bloqueado: true, limite: lim, usadas };
+      tx.set(usoRef, { usadas: usadas + 1, em: FieldValue.serverTimestamp() }, { merge: true });
+      tx.set(sessaoRef, { uid: quem.uid, mes, total, blocos: 0, max_blocos: Math.ceil(total / 150) + 3, em: FieldValue.serverTimestamp() });
+      return { sessao: sessaoRef.id, limite: lim, usadas: usadas + 1 };
+    });
+    if (r.bloqueado) throw new HttpsError('resource-exhausted', `O limite de ${r.limite} auditoria(s) com análise de NCM neste mês já foi usado. Fale com o Admin.`);
+    return r;
+  }
+  // um bloco de até 150 produtos de uma auditoria aberta
+  const sid = String(dados.sessao || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(sid)) throw new HttpsError('invalid-argument', 'Auditoria não iniciada.');
+  const sRef = db.doc(`auditoria_ncm_sessao/${sid}`);
+  const ok = await db.runTransaction(async (tx) => {
+    const s = await tx.get(sRef);
+    if (!s.exists || s.data().uid !== quem.uid || s.data().blocos >= s.data().max_blocos) return false;
+    tx.update(sRef, { blocos: s.data().blocos + 1 });
+    return true;
+  });
+  if (!ok) throw new HttpsError('permission-denied', 'Esta auditoria já terminou. Comece de novo.');
+  const itens = Array.isArray(dados.itens) ? dados.itens.slice(0, 150) : [];
+  if (!itens.length) return { itens: [] };
+  const limpo = itens.map((x) => ({
+    i: Number(x.i) || 0,
+    d: String(x.d || '').replace(/\d{9,}/g, '').slice(0, 120),
+    n: String(x.n || '').replace(/\D/g, '').slice(0, 8),
+    nd: String(x.nd || '').slice(0, 100),
+  }));
+  const chave = (x) => crypto.createHash('sha1').update(`${_normDesc(x.d)}|${x.n}`).digest('hex');
+  const refs = limpo.map((x) => db.doc(`ncm_cache/${chave(x)}`));
+  const docs = await db.getAll(...refs);
+  const validade = Date.now() - 180 * 86400 * 1000;
+  const saida = [], novos = [];
+  docs.forEach((d, k) => {
+    const v = d.exists ? d.data() : null;
+    if (v && v.em && v.em.toMillis && v.em.toMillis() > validade) { if (v.r) saida.push({ ...v.r, i: limpo[k].i }); } else novos.push(limpo[k]);
+  });
+  if (novos.length) {
+    const cfg = await db.doc('config/chat_ia').get();
+    const key = cfg.exists ? cfg.data().anthropic_key : null;
+    if (!key) throw new HttpsError('failed-precondition', 'Chave ainda não configurada na nuvem (config/chat_ia).');
+    const resp = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 12000, system: SISTEMA_AUDIT_NCM,
+        messages: [{ role: 'user', content: JSON.stringify(novos) }] }),
+    });
+    if (!resp.ok) {
+      const t = await resp.text().catch(() => '');
+      throw new HttpsError('internal', `Erro na análise dos NCM (${resp.status}): ${t.slice(0, 200)}`);
+    }
+    const data = await resp.json();
+    const texto = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    const j = _jsonDe(texto);
+    if (!j || !Array.isArray(j.itens)) throw new HttpsError('internal', 'A análise dos NCM voltou incompleta. Tente de novo.');
+    const porI = new Map();
+    j.itens.forEach((s) => {
+      if (!s || !novos.some((x) => x.i === Number(s.i))) return;
+      porI.set(Number(s.i), { ncm: String(s.ncm || '').replace(/\D/g, '').slice(0, 8), conf: s.conf === 'alta' ? 'alta' : 'media',
+        trocado: s.trocado === true, motivo: String(s.motivo || '').slice(0, 300), confirmar: String(s.confirmar || '').slice(0, 300) });
+    });
+    const lote = db.batch();
+    novos.forEach((x) => {
+      const r = porI.get(x.i) || null;
+      if (r) saida.push({ ...r, i: x.i });
+      lote.set(db.doc(`ncm_cache/${chave(x)}`), { r, em: FieldValue.serverTimestamp() });
+    });
+    await lote.commit().catch(() => {});
+  }
+  await db.collection('uso_ia').add({ modulo: 'auditoria-ncm', uid: quem.uid, email: quem.email, itens: limpo.length, novos: novos.length,
+    apontados: saida.length, em: FieldValue.serverTimestamp() }).catch(() => {});
+  return { itens: saida, novos: novos.length };
+});
+
 // ------------------------------------------------------------------ Análise ampla pelo POP (Corretor do SPED Fiscal · só Admin)
 // Recebe os achados já calculados no computador (sem CNPJ e sem nomes de empresa/fornecedor) e o texto do POP guardado
 // em segredos_admin/pop_icms. Devolve explicações, parecer, classificação das bonificações, leitura dos rodapés do

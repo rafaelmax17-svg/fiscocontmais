@@ -4226,20 +4226,57 @@ ipcMain.handle('audtrib:pickSped', () => _atPode(async () => {
   if (r.canceled || !r.filePaths.length) return { canceled: true };
   return { path: r.filePaths[0] };
 }));
-ipcMain.handle('audtrib:analisar', (_evt, { sped } = {}) => _atPode(async () => {
+// A IA ajuda sempre no NCM (função auditoriaNcm na nuvem): vão só descrição e NCM de cada produto, em blocos de 150.
+// O limite de auditorias por mês é do escritório e quem define é o Admin; produto já analisado fica guardado na nuvem e não
+// conta de novo. Sem a IA (limite usado, sem internet), a auditoria sai pelas regras do sistema e avisa na tela.
+const _atErro = (e) => String((e && e.message) || e || '').replace(/^.*?(FirebaseError|functions\/[a-z-]+)[:\s]*/i, '').trim();
+ipcMain.handle('audtrib:status', () => _atPode(async () => auth.auditoriaNcm({ status: true })));
+ipcMain.handle('audtrib:limite', (_evt, { limite } = {}) => _atPode(async () => {
+  if (sessionRole !== 'admin') throw new Error('Só o Admin define o limite.');
+  return auth.auditoriaNcm({ definirLimite: Number(limite) });
+}));
+ipcMain.handle('audtrib:analisar', (evt, { sped } = {}) => _atPode(async () => {
   if (!sped) throw new Error('Selecione o SPED Fiscal.');
   if (_atUltimo) { fs.unlink(_atUltimo.xlsx, () => {}); _atUltimo = null; }
+  const prog = (t) => { try { if (!evt.sender.isDestroyed()) evt.sender.send('audtrib:progresso', t); } catch (_) {} };
   const base = path.join(os.tmpdir(), `fc_at_${Date.now()}`);
-  const jsonOut = `${base}.json`, htmlOut = `${base}.html`, xlsxOut = `${base}.xlsx`;
+  const jsonOut = `${base}.json`, htmlOut = `${base}.html`, xlsxOut = `${base}.xlsx`, envOut = `${base}_env.json`, iaOut = `${base}_ia.json`;
   const tab = await _ncmTabela();
   try {
-    await runFiscal(['auditoria-tributaria', '--sped', sped, ...(tab ? ['--tabela', tab] : []), '--json', jsonOut, '--html', htmlOut, '--xlsx', xlsxOut], jsonOut);
+    prog('Lendo os produtos do SPED…');
+    await runFiscal(['auditoria-tributaria', '--fase', 'preparar', '--sped', sped, ...(tab ? ['--tabela', tab] : []), '--json', envOut], envOut);
+    const prep = JSON.parse(fs.readFileSync(envOut, 'utf-8'));
+    if (prep.erro) throw new Error(prep.erro);
+    const env = prep.envio || [];
+    const ia = {};
+    let aviso = '';
+    if (env.length) {
+      let sessao = null;
+      try { sessao = (await auth.auditoriaNcm({ inicio: env.length })).sessao; } catch (e) {
+        aviso = `A IA não conferiu os NCM desta vez (${_atErro(e)}). A auditoria saiu pelas regras do sistema.`;
+      }
+      const BL = 150;
+      for (let k = 0; sessao && k < env.length; k += BL) {
+        prog(`A IA está conferindo o NCM dos produtos ${k + 1} a ${Math.min(k + BL, env.length)} de ${env.length}…`);
+        const bloco = env.slice(k, k + BL);
+        let r = null, err = null;
+        for (let t = 0; t < 2 && !r; t++) {
+          try { r = await auth.auditoriaNcm({ sessao, itens: bloco.map(({ i, d, n, nd }) => ({ i, d, n, nd })) }); } catch (e) { err = e; }
+        }
+        if (!r) { aviso = `A IA parou no bloco ${k / BL + 1} (${_atErro(err)}). Os produtos seguintes saíram pelas regras do sistema.`; break; }
+        const porI = new Map(bloco.map((x) => [x.i, x.cod]));
+        for (const x of r.itens || []) if (porI.has(x.i)) ia[porI.get(x.i)] = x;
+      }
+    }
+    fs.writeFileSync(iaOut, JSON.stringify(ia));
+    prog('Conferindo o ICMS de cada produto pelo RICMS/RO…');
+    await runFiscal(['auditoria-tributaria', '--sped', sped, ...(tab ? ['--tabela', tab] : []), '--ia', iaOut, '--json', jsonOut, '--html', htmlOut, '--xlsx', xlsxOut], jsonOut);
     const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8'));
     if (res.erro) throw new Error(res.erro);
     const html = fs.readFileSync(htmlOut, 'utf-8');
     _atUltimo = { xlsx: xlsxOut, nome: res.empresa || '', periodo: res.periodo || '' };
-    return { res, html };
-  } finally { fs.unlink(jsonOut, () => {}); fs.unlink(htmlOut, () => {}); }
+    return { res, html, aviso };
+  } finally { [jsonOut, htmlOut, envOut, iaOut].forEach((f) => fs.unlink(f, () => {})); }
 }));
 ipcMain.handle('audtrib:exportar', () => _atPode(async () => {
   if (!_atUltimo) throw new Error('Rode a auditoria primeiro.');

@@ -307,7 +307,63 @@ def _confirmar(p, n, r, d):
     return ' '.join(o)
 
 # ------------------------------------------------------------------ auditoria
-def analisar(texto, tabela=None):
+def _com_ia(cf, p, ia, tabela):
+    """Junta a análise de NCM pela IA (função auditoriaNcm na nuvem) às regras por família (ncm_descricao): a regra local, quando
+    reconhece o produto, vale; a IA cobre o que as regras não reconhecem e sugere o NCM de quem está sem NCM.
+    Devolve (cf, obs extra)."""
+    if not ia:
+        return cf, ''
+    sug = re.sub(r'\D', '', ia.get('ncm') or '')
+    if sug and (len(sug) != 8 or (tabela and sug not in tabela)):
+        sug = ''
+    alta = ia.get('conf') == 'alta'
+    mot = str(ia.get('motivo') or '').strip().rstrip('.')
+    obs = str(ia.get('confirmar') or '').strip()
+    atual = re.sub(r'\D', '', p['ncm'] or '')
+    if cf.get('vazio') or cf['motivo'] == 'NCM não existe na tabela oficial':
+        if not cf['sug'] and sug:
+            cf = dict(cf, sug=sug)
+    elif cf['ok'] and sug and sug != atual:
+        if alta:
+            cf = {'ok': False, 'sug': sug, 'motivo': mot or 'O NCM do cadastro não corresponde ao produto', 'trocado': bool(ia.get('trocado')) and ND.macro(sug) != ND.macro(atual)}
+        elif not obs:
+            obs = f'Pela descrição, o NCM pode ser {fmt_ncm(sug)}' + (f': {mot[0].lower() + mot[1:]}' if mot else '') + '. Confirmar no rótulo antes de trocar.'
+    if obs and not obs.endswith('.'):
+        obs += '.'
+    return cf, obs
+
+
+def preparar(texto, tabela=None):
+    """O que vai para a análise de NCM na nuvem: só descrição e NCM (+ descrição oficial do NCM). Nada de nome, CNPJ, IE,
+    fornecedor ou nota."""
+    emp, P, _v, _a = ler(texto)
+    if not emp:
+        raise ValueError('O arquivo não é um SPED Fiscal (EFD ICMS/IPI).')
+    out = []
+    for p in P.values():
+        if p['tipo'] == '09' or len((p['desc'] or '').strip()) < 3:
+            continue
+        n = re.sub(r'\D', '', p['ncm'] or '')
+        n = n if n.strip('0') else ''
+        out.append({'i': len(out), 'cod': p['cod'], 'd': re.sub(r'\d{9,}', '', p['desc'])[:120], 'n': n, 'nd': _desc_ncm(n, tabela)})
+    return out
+
+
+def _desc_ncm(n, tabela):
+    """Descrição do NCM com a posição (o subitem sozinho costuma ser só "Outros")."""
+    if not n or not tabela or n not in tabela:
+        return ''
+    import consulta_ncm as CN
+    try:
+        h = [x['descricao'].rstrip(':') for x in CN.hierarquia(n, tabela) if x['nivel'] != 'Capítulo']
+    except Exception:  # noqa: BLE001
+        h = [CN._limpa(tabela.get(n, ''))]
+    pos = h[0] if h else ''
+    folha = h[-1] if h else ''
+    return (pos if folha in ('Outros', 'Outras', pos) else f'{pos} › {folha}')[:100]
+
+
+def analisar(texto, tabela=None, ia=None):
     emp, P, vendas, aj = ler(texto)
     if not emp:
         raise ValueError('O arquivo não é um SPED Fiscal (EFD ICMS/IPI).')
@@ -324,6 +380,7 @@ def analisar(texto, tabela=None):
         if p['tipo'] == '09':
             continue
         cf = ND.conferir(p['desc'], p['ncm'], tabela)
+        cf, obs_ia = _com_ia(cf, p, (ia or {}).get(p['cod']), tabela)
         n = cf['sug'] or ('' if cf.get('vazio') else p['ncm'])
         # preferir compras; sem compra no mês, usa os outros movimentos
         com = [m for m in p['mov'] if m['es'] == 'E' and m['cfop'][1:] in COMPRA_FIM | USO_FIM]
@@ -361,7 +418,8 @@ def analisar(texto, tabela=None):
         linhas.append({'cod': p['cod'], 'ean': p['ean'], 'desc': p['desc'], 'ncm': p['ncm'], 'novo': n, 'ncmok': cf['ok'], 'mot': cf['motivo'], 'cest': p['cest'], 'cestn': cest,
                        'atual': ' / '.join(at) or 'Sem compra no mês', 'cat': r['cat'], 'regra': rotulo(r), 'aliq': r['aliq'] if r['cat'] == 'Tributado' else None, 'ok': ok, 'msg': msg,
                        'base': r['base'], 'cad': cad, 'cok': cok, 'vl': round(sum(m['vl'] for m in mov if m['es'] == 'E'), 2), 'trocado': trocado,
-                       'nf': sorted({(m['nf'], m['forn']) for m in mov if m['es'] == 'E'}) if trocado else [], 'obs': _confirmar(q, n, r, d)})
+                       'nf': sorted({(m['nf'], m['forn']) for m in mov if m['es'] == 'E'}) if trocado else [],
+                       'obs': ' '.join(x for x in (_confirmar(q, n, r, d), obs_ia) if x)})
     return {'emp': emp, 'linhas': linhas, 'vendas': _vendas(vendas, linhas, dt8), 'e111': aj}
 
 def _cest_por_desc(n):
@@ -433,7 +491,9 @@ def resumo(res):
 from auditoria_tributaria_saida import gerar_html, gerar_xlsx  # noqa: E402  (planilha e painel)
 
 def main_cli(argv):
-    """auditoria-tributaria --sped arq.txt [--tabela ncm.json] --json saida.json [--html arq.html] [--xlsx arq.xlsx]"""
+    """auditoria-tributaria --sped arq.txt [--tabela ncm.json] [--ia ia.json] --json saida.json [--html arq.html] [--xlsx arq.xlsx]
+       auditoria-tributaria --fase preparar --sped arq.txt [--tabela ncm.json] --json envio.json   (descrição + NCM para a IA)
+       ia.json = {código do produto: {ncm, conf, trocado, motivo, confirmar}} devolvido pela função auditoriaNcm"""
     def opt(n):
         return argv[argv.index(n) + 1] if n in argv and argv.index(n) + 1 < len(argv) else None
     from fiscal_core import _read_text
@@ -445,7 +505,16 @@ def main_cli(argv):
         if re.match(r'\s*\|0000\|\d{3}\|\d\|\d?\|', texto) and '|C100|' not in texto and '|A001|' in texto:
             raise ValueError('Este arquivo é da EFD-Contribuições. Selecione o SPED Fiscal.')
         tab, _fonte = CN._tabela(opt('--tabela'))
-        res = analisar(texto, tab or None)
+        if opt('--fase') == 'preparar':
+            out = {'envio': preparar(texto, tab or None)}
+            with open(opt('--json'), 'w', encoding='utf-8') as fh:
+                json.dump(out, fh, ensure_ascii=False)
+            return 0
+        ia = None
+        if opt('--ia'):
+            with open(opt('--ia'), encoding='utf-8') as fh:
+                ia = json.load(fh)
+        res = analisar(texto, tab or None, ia)
         if opt('--html'):
             with open(opt('--html'), 'w', encoding='utf-8') as fh:
                 fh.write(gerar_html(res))

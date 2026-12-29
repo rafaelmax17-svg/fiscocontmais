@@ -2684,3 +2684,12 @@ input[type=date].avd-in{width:200px}
 .avd-faixa.urg{background:linear-gradient(100deg,#fbbf24,#f59e0b 70%,#f59e0b);border-bottom-color:#d97706}
 .avd-faixa.urg:before{background:#92400e}.avd-faixa.urg .avd-ic{background:rgba(120,53,15,.15);color:#78350f}
 .avd-faixa.urg .avd-tx{color:#451a03}.avd-faixa.urg .avd-cont span{color:#78350f}
+
+/* 2.6.14 — Auditoria Tributária do SPED: uso da IA no mês e aviso */
+.at-cota{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:#64748b;background:#f3f6fa;border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:6px 10px}
+.at-cota b{color:#12233f}.at-cota i{display:block;width:70px;height:6px;border-radius:9px;background:#e2e8f0;overflow:hidden}
+.at-cota u{display:block;height:100%;background:#0f766e;border-radius:9px}.at-cota.fim u{background:#dc3856}
+.at-cota input{width:64px;border-radius:7px;border:1px solid #0f766e;padding:3px 6px}
+.at-link{border:0;background:none;color:#0f766e;cursor:pointer;font-size:12px;text-decoration:underline;padding:0}
+.at-aviso{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:12px;padding:9px 14px;font-size:12.5px;margin:0 0 10px}
+.at-cota[hidden],.at-aviso[hidden]{display:none}

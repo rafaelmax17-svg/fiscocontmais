@@ -1332,6 +1332,7 @@
           </button>
           <span class="adm-sel" id="atSel" hidden></span>
           <span class="fiscal-spacer"></span>
+          <span class="at-cota" id="atCota" hidden></span>
           <button class="act inv-export" id="btnAtXlsx" disabled>Planilha para o cliente (Excel)</button>
           <button class="act adm-go" id="btnAtRodar" disabled>Auditar</button>
         </div>
@@ -1340,8 +1341,10 @@
           <h2>Auditoria Tributária do SPED</h2>
           <p>Selecione o <b>SPED Fiscal</b> de uma empresa de Rondônia. O sistema confere o <b>NCM</b> e o <b>ICMS</b> de cada produto: mostra como está
           e como deve ser na venda, com a base legal do RICMS/RO. Também aponta alíquota e CEST errados no cadastro e vendas com alíquota zerada.
+          A <b>IA ajuda a conferir o NCM</b> pela descrição de cada produto (vão só a descrição e o NCM, sem nome nem CNPJ da empresa).
           No final, salve a <b>planilha pronta para enviar ao cliente</b>. O SPED não é alterado.</p>
         </div>
+        <div class="at-aviso" id="atAviso" hidden></div>
         <iframe id="atFrame" class="fiscal-frame" hidden></iframe>
       </div>
 

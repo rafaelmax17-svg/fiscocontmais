@@ -570,7 +570,7 @@ function switchView(name) {
   if (name === 'fiscal-dare') { $('#view-fiscal-dare').hidden = false; $('#empty').hidden = true; if (window._dareEntrar) window._dareEntrar(); return; }
   if (name === 'admin-planilhas') { $('#view-admin-planilhas').hidden = false; $('#empty').hidden = true; if (window._planEntrar) window._planEntrar(); return; }
   if (name === 'fiscal-contador') { $('#view-fiscal-contador').hidden = false; $('#empty').hidden = true; if (window._ctEntrar) window._ctEntrar(); return; }
-  if (name === 'fiscal-audtrib') { $('#view-fiscal-audtrib').hidden = false; $('#empty').hidden = true; return; }
+  if (name === 'fiscal-audtrib') { $('#view-fiscal-audtrib').hidden = false; $('#empty').hidden = true; if (window._atCota) window._atCota(); return; }
   if (name === 'fiscal-cbsest') { $('#view-fiscal-cbsest').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'fiscal-benef') { $('#view-fiscal-benef').hidden = false; $('#empty').hidden = true; if (window._bfEntrar) window._bfEntrar(); return; }
   if (name === 'fiscal-xmlcorr') { $('#view-fiscal-xmlcorr').hidden = false; $('#empty').hidden = true; if (window._xcEntrar) window._xcEntrar(); return; }
@@ -7121,17 +7121,45 @@ function audTribInit() {
     $('#btnAtXlsx').disabled = true; $('#atFrame').hidden = true; $('#atVazio').hidden = false;
     $('#btnAtRodar').disabled = false;
   });
+  // análise de NCM pela IA no mês (limite do escritório; o Admin altera aqui mesmo)
+  const cota = async () => {
+    const el = $('#atCota'); if (!el || !api.status) return;
+    const s = await api.status().catch(() => null);
+    if (!s || s.error) { el.hidden = true; return; }
+    const pct = s.limite ? Math.min(100, Math.round(100 * (s.usadas || 0) / s.limite)) : 100;
+    el.hidden = false; el.classList.toggle('fim', (s.usadas || 0) >= (s.limite || 0));
+    el.title = 'Auditorias com a IA conferindo os NCM neste mês (todo o escritório)';
+    el.innerHTML = `<span>IA no mês</span><b>${s.usadas || 0} de ${s.limite || 0}</b><i><u style="width:${pct}%"></u></i>`
+      + (ROLE === 'admin' ? '<button class="at-link" id="atLimBtn">alterar</button>' : '');
+    const b = $('#atLimBtn');
+    if (b) b.onclick = () => {
+      el.innerHTML = `<span>Auditorias com IA por mês</span><input type="number" min="0" max="1000" value="${s.limite || 0}" id="atLimV"><button class="at-link" id="atLimOk">salvar</button>`;
+      const inp = $('#atLimV'); inp.focus(); inp.select();
+      const salvar = async () => {
+        const n = parseInt(inp.value, 10);
+        if (!Number.isFinite(n) || n < 0 || n > 1000) { toast('Informe um número de 0 a 1000.', true); return; }
+        const r = await api.limite(n);
+        if (!r || r.error) { toast((r && r.error) || 'Falha ao gravar o limite.', true); return; }
+        toast(`Limite: ${r.limite} auditoria(s) com IA por mês.`); cota();
+      };
+      $('#atLimOk').onclick = salvar;
+      inp.onkeydown = (e) => { if (e.key === 'Enter') salvar(); if (e.key === 'Escape') cota(); };
+    };
+  };
+  window._atCota = cota;
   $('#btnAtRodar').addEventListener('click', async () => {
     if (!sped) return;
     overlay(true, 'Conferindo o NCM e o ICMS de cada produto…');
+    const off = api.onProgresso ? api.onProgresso((t) => { $('#ovTxt').textContent = t; }) : () => {};
     try {
       const r = await api.analisar({ sped });
       if (!r || r.error) { toast((r && r.error) || 'Falha na auditoria.', true); return; }
       const fr = $('#atFrame'); fr.srcdoc = r.html; fr.hidden = false; $('#atVazio').hidden = true;
+      const av = $('#atAviso'); av.hidden = !r.aviso; av.textContent = r.aviso || '';
       $('#btnAtXlsx').disabled = false;
       const n = (x) => (x || 0).toLocaleString('pt-BR');
       toast(`${n(r.res.produtos)} produtos auditados · ${n(r.res.ajustes)} para ajustar.`);
-    } catch (e) { toast('Falha: ' + e.message, true); } finally { overlay(false); }
+    } catch (e) { toast('Falha: ' + e.message, true); } finally { off(); overlay(false); cota(); }
   });
   $('#btnAtXlsx').addEventListener('click', async () => {
     const r = await api.exportar();
