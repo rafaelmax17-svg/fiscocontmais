@@ -4212,14 +4212,21 @@ ipcMain.handle('admin:atribExportar', async (_evt, { formato, nome }) => {
 // ---------------------------------------------------------------- Auditoria Tributária do SPED (equipe do Fiscal; só lê)
 // NCM e ICMS de cada produto do SPED Fiscal pelo RICMS/RO: python/auditoria_tributaria.py. Devolve o painel e a planilha para o
 // cliente (modelo aprovado pelo Rafael em 29/12/2026). Só audita: não corrige nem grava nada no SPED.
+// Todo o Fiscal usa, menos quem o Admin desmarcou em Usuários › Módulos (a lista da pessoa guarda 'sem-fiscal-audtrib').
+const _atPode = async (fn) => {
+  const m = (auth.sessao() || {}).modulos;
+  const pode = _podeModulo('fiscal-audtrib') || (sessionRole === 'fiscal' && !(Array.isArray(m) && m.includes('sem-fiscal-audtrib')));
+  if (sessionRole && !pode) return { error: 'Este módulo não está liberado para você. Peça ao Admin para liberar em Usuários › Módulos.' };
+  return _ncmPode(fn);
+};
 let _atUltimo = null;   // { xlsx, nome, periodo }
-ipcMain.handle('audtrib:pickSped', () => _ncmPode(async () => {
+ipcMain.handle('audtrib:pickSped', () => _atPode(async () => {
   const r = await dialog.showOpenDialog(mainWindow, { title: 'Selecione o SPED Fiscal (EFD ICMS/IPI)', properties: ['openFile'],
     filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }] });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
   return { path: r.filePaths[0] };
 }));
-ipcMain.handle('audtrib:analisar', (_evt, { sped } = {}) => _ncmPode(async () => {
+ipcMain.handle('audtrib:analisar', (_evt, { sped } = {}) => _atPode(async () => {
   if (!sped) throw new Error('Selecione o SPED Fiscal.');
   if (_atUltimo) { fs.unlink(_atUltimo.xlsx, () => {}); _atUltimo = null; }
   const base = path.join(os.tmpdir(), `fc_at_${Date.now()}`);
@@ -4234,7 +4241,7 @@ ipcMain.handle('audtrib:analisar', (_evt, { sped } = {}) => _ncmPode(async () =>
     return { res, html };
   } finally { fs.unlink(jsonOut, () => {}); fs.unlink(htmlOut, () => {}); }
 }));
-ipcMain.handle('audtrib:exportar', () => _ncmPode(async () => {
+ipcMain.handle('audtrib:exportar', () => _atPode(async () => {
   if (!_atUltimo) throw new Error('Rode a auditoria primeiro.');
   const nome = `Auditoria NCM e ICMS - ${_atUltimo.nome.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 70)} - ${_atUltimo.periodo.replace('/', '-')}.xlsx`;
   const r = await dialog.showSaveDialog(mainWindow, { title: 'Salvar a planilha para o cliente', defaultPath: path.join(app.getPath('documents'), nome),

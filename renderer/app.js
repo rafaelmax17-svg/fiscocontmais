@@ -4324,6 +4324,9 @@ function modulosPadrao(perfil) {
     || (perfil === 'contabil' && m.grupo === 'contabil')))).map((m) => m.view);
 }
 let MODULOS = null;      // null = padrão do perfil
+// Auditoria Tributária do SPED: todo o Fiscal vê, inclusive quem já tinha lista própria de módulos (salva antes de ele existir).
+// Quando o Admin desmarca, a lista guarda 'sem-fiscal-audtrib' e o módulo some para a pessoa.
+const SEM_AUDTRIB = 'sem-fiscal-audtrib';
 // Módulo liberado para esta pessoa: Admin sempre; demais, se o Admin marcou o módulo em Usuários › Módulos.
 window._podeModulo = (id) => ROLE === 'admin' || (Array.isArray(MODULOS) && MODULOS.includes(id));
 window._ehAdminSessao = () => ROLE === 'admin';
@@ -4341,7 +4344,7 @@ function applyRole(role, modulos) {
     const ok = new Set(MODULOS);
     $$('.nav .nav-item[data-view]').forEach((b) => {
       const exclusivo = ['admin-usuarios', 'admin-lic', 'admin-integra'].includes(b.dataset.view);
-      const sempre = ['manual-fiscal', 'fiscal-ncm', 'fiscal-itens', 'fiscal-audtrib'].includes(b.dataset.view) && !hideFiscal;     // manual, consulta de NCM, Análise de Itens e Auditoria Tributária valem para todo o Fiscal
+      const sempre = ['manual-fiscal', 'fiscal-ncm', 'fiscal-itens', ...(ok.has(SEM_AUDTRIB) ? [] : ['fiscal-audtrib'])].includes(b.dataset.view) && !hideFiscal;     // valem para todo o Fiscal (a Auditoria Tributária, salvo se o Admin desmarcou)
       b.classList.toggle('role-hidden', exclusivo || (!sempre && !ok.has(b.dataset.view)));
     });
     // cada título do menu só aparece se algum item logo abaixo dele estiver liberado
@@ -5028,7 +5031,7 @@ async function loadUsuarios() {
   USR_LISTA = r.usuarios || [];
   const principal = (u) => (u.email || '').toLowerCase() === 'rafael.max17@gmail.com';
   const sel = (u) => principal(u) || u.voce ? `<span class="usr-fixo">${PERFIL_NOME[u.perfil] || u.perfil}${principal(u) ? ' · principal' : ''}</span>` : `<select class="usr-perfil" data-uid="${_esc(u.uid)}">${Object.entries(PERFIL_NOME).map(([k, v]) => `<option value="${k}" ${u.perfil === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
-  const qtdMods = (u) => u.perfil === 'admin' ? 'todos' : (u.modulos ? `${u.modulos.length} módulo(s)` : 'padrão do perfil');
+  const qtdMods = (u) => u.perfil === 'admin' ? 'todos' : (u.modulos ? `${u.modulos.filter((x) => !x.startsWith('sem-')).length} módulo(s)` : 'padrão do perfil');
   const linhas = USR_LISTA.map((u) => `<tr class="${u.ativo ? '' : 'usr-off'}">
       <td><b>${_esc(u.nome)}</b>${u.voce ? ' <span class="lic-badge ativo">você</span>' : ''}<small>${_esc(u.email)}</small></td>
       <td>${sel(u)}<small>${qtdMods(u)}</small></td>
@@ -5124,6 +5127,7 @@ function usrMostraSenha(nome, email, senha, novo) {
 function usrModulos(u) {
   const cat = catalogoModulos().filter((x) => !['admin-usuarios', 'admin-lic', 'admin-integra'].includes(x.view));
   const marcados = new Set(u.modulos || modulosPadrao(u.perfil));
+  if (u.perfil === 'fiscal' && !marcados.has(SEM_AUDTRIB)) marcados.add('fiscal-audtrib');
   const grupos = [...new Set(cat.map((x) => x.grupoNome))];
   const m = usrModal(`
     <div class="dif-k">Módulos liberados</div>
@@ -5143,9 +5147,11 @@ function usrModulos(u) {
   });
   $('#usrModSalvar').addEventListener('click', async () => {
     const lista = [...m.querySelectorAll('.usr-mods input:checked')].map((i) => i.value);
+    const qtd = lista.length;
+    if (!lista.includes('fiscal-audtrib')) lista.push(SEM_AUDTRIB);
     const x = await window.fiscocont.usuarios.alterar(u.uid, { modulos: lista });
     if (x.error) { toast(x.error, true); return; }
-    m.hidden = true; toast(`Módulos salvos (${lista.length}). Vale na hora, mesmo com o sistema aberto.`); loadUsuarios();
+    m.hidden = true; toast(`Módulos salvos (${qtd}). Vale na hora, mesmo com o sistema aberto.`); loadUsuarios();
   });
 }
 function bindUsuarios() {
