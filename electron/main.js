@@ -4209,7 +4209,46 @@ ipcMain.handle('admin:atribExportar', async (_evt, { formato, nome }) => {
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
-// ---------------------------------------------------------------- Auditoria do SPED Fiscal (equipe do Fiscal; só lê)
+// ---------------------------------------------------------------- Auditoria Tributária do SPED (equipe do Fiscal; só lê)
+// NCM e ICMS de cada produto do SPED Fiscal pelo RICMS/RO: python/auditoria_tributaria.py. Devolve o painel e a planilha para o
+// cliente (modelo aprovado pelo Rafael em 29/12/2026). Só audita: não corrige nem grava nada no SPED.
+let _atUltimo = null;   // { xlsx, nome, periodo }
+ipcMain.handle('audtrib:pickSped', () => _ncmPode(async () => {
+  const r = await dialog.showOpenDialog(mainWindow, { title: 'Selecione o SPED Fiscal (EFD ICMS/IPI)', properties: ['openFile'],
+    filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }] });
+  if (r.canceled || !r.filePaths.length) return { canceled: true };
+  return { path: r.filePaths[0] };
+}));
+ipcMain.handle('audtrib:analisar', (_evt, { sped } = {}) => _ncmPode(async () => {
+  if (!sped) throw new Error('Selecione o SPED Fiscal.');
+  if (_atUltimo) { fs.unlink(_atUltimo.xlsx, () => {}); _atUltimo = null; }
+  const base = path.join(os.tmpdir(), `fc_at_${Date.now()}`);
+  const jsonOut = `${base}.json`, htmlOut = `${base}.html`, xlsxOut = `${base}.xlsx`;
+  const tab = await _ncmTabela();
+  try {
+    await runFiscal(['auditoria-tributaria', '--sped', sped, ...(tab ? ['--tabela', tab] : []), '--json', jsonOut, '--html', htmlOut, '--xlsx', xlsxOut], jsonOut);
+    const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8'));
+    if (res.erro) throw new Error(res.erro);
+    const html = fs.readFileSync(htmlOut, 'utf-8');
+    _atUltimo = { xlsx: xlsxOut, nome: res.empresa || '', periodo: res.periodo || '' };
+    return { res, html };
+  } finally { fs.unlink(jsonOut, () => {}); fs.unlink(htmlOut, () => {}); }
+}));
+ipcMain.handle('audtrib:exportar', () => _ncmPode(async () => {
+  if (!_atUltimo) throw new Error('Rode a auditoria primeiro.');
+  const nome = `Auditoria NCM e ICMS - ${_atUltimo.nome.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 70)} - ${_atUltimo.periodo.replace('/', '-')}.xlsx`;
+  const r = await dialog.showSaveDialog(mainWindow, { title: 'Salvar a planilha para o cliente', defaultPath: path.join(app.getPath('documents'), nome),
+    filters: [{ name: 'Planilha Excel', extensions: ['xlsx'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  try { fs.copyFileSync(_atUltimo.xlsx, r.filePath); } catch (e) {
+    if (e.code === 'EBUSY' || e.code === 'EPERM') throw new Error('Não foi possível salvar: feche a planilha no Excel e tente de novo.');
+    throw e;
+  }
+  shell.openPath(r.filePath);
+  return { path: r.filePath };
+}));
+
+// ---------------------------------------------------------------- Auditoria do SPED Fiscal (DESATIVADA na 2.6.14: sem botão no menu)
 // Tributação do ICMS de todas as notas — entradas (NF-e) e saídas (NF-e e NFC-e) — pelo RICMS/RO: python/auditoria_sped.py.
 // Saídas sem C170 usam os itens do XML (pasta ou .zip). Excel no modelo da equipe (aba "Relatorio"), PDF e HTML animado.
 let _asUltimo = null;   // { sped, xmls, html, pdfhtml, nome }

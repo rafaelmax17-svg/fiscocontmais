@@ -570,7 +570,7 @@ function switchView(name) {
   if (name === 'fiscal-dare') { $('#view-fiscal-dare').hidden = false; $('#empty').hidden = true; if (window._dareEntrar) window._dareEntrar(); return; }
   if (name === 'admin-planilhas') { $('#view-admin-planilhas').hidden = false; $('#empty').hidden = true; if (window._planEntrar) window._planEntrar(); return; }
   if (name === 'fiscal-contador') { $('#view-fiscal-contador').hidden = false; $('#empty').hidden = true; if (window._ctEntrar) window._ctEntrar(); return; }
-  if (name === 'fiscal-auditsped') { $('#view-fiscal-auditsped').hidden = false; $('#empty').hidden = true; return; }
+  if (name === 'fiscal-audtrib') { $('#view-fiscal-audtrib').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'fiscal-cbsest') { $('#view-fiscal-cbsest').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'fiscal-benef') { $('#view-fiscal-benef').hidden = false; $('#empty').hidden = true; if (window._bfEntrar) window._bfEntrar(); return; }
   if (name === 'fiscal-xmlcorr') { $('#view-fiscal-xmlcorr').hidden = false; $('#empty').hidden = true; if (window._xcEntrar) window._xcEntrar(); return; }
@@ -4341,7 +4341,7 @@ function applyRole(role, modulos) {
     const ok = new Set(MODULOS);
     $$('.nav .nav-item[data-view]').forEach((b) => {
       const exclusivo = ['admin-usuarios', 'admin-lic', 'admin-integra'].includes(b.dataset.view);
-      const sempre = ['manual-fiscal', 'fiscal-ncm', 'fiscal-itens'].includes(b.dataset.view) && !hideFiscal;     // manual, consulta de NCM e Análise de Itens valem para todo o Fiscal
+      const sempre = ['manual-fiscal', 'fiscal-ncm', 'fiscal-itens', 'fiscal-audtrib'].includes(b.dataset.view) && !hideFiscal;     // manual, consulta de NCM, Análise de Itens e Auditoria Tributária valem para todo o Fiscal
       b.classList.toggle('role-hidden', exclusivo || (!sempre && !ok.has(b.dataset.view)));
     });
     // cada título do menu só aparece se algum item logo abaixo dele estiver liberado
@@ -6398,7 +6398,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   // Selos com data fixa de validade (7 dias a partir do lançamento): EFD-Contribuições (07/10/2026)
   // e Manual do Fiscal (26/10/2026, selo "NOVIDADE" em destaque).
-  [['#efdNewBadge', '2026-10-14T23:59:59'], ['#manualNewBadge', '2026-11-02T23:59:59'], ['#atribNewBadge', '2026-11-06T23:59:59'], ['#integraNewBadge', '2026-11-12T23:59:59'], ['#fiscNewBadge', '2026-11-16T23:59:59'], ['#dareNewBadge', '2026-11-16T23:59:59'], ['#inutNewBadge', '2026-11-23T23:59:59'], ['#reinfNewBadge', '2026-11-26T23:59:59'], ['#giamNewBadge', '2026-11-26T23:59:59'], ['#mitNewBadge', '2026-11-30T23:59:59'], ['#xcNewBadge', '2026-12-09T23:59:59'], ['#benefNewBadge', '2026-12-10T23:59:59'], ['#audspedNewBadge', '2026-12-11T23:59:59'], ['#cbsestNewBadge', '2026-12-14T23:59:59']].forEach(([sel, ate]) => {
+  [['#efdNewBadge', '2026-10-14T23:59:59'], ['#manualNewBadge', '2026-11-02T23:59:59'], ['#atribNewBadge', '2026-11-06T23:59:59'], ['#integraNewBadge', '2026-11-12T23:59:59'], ['#fiscNewBadge', '2026-11-16T23:59:59'], ['#dareNewBadge', '2026-11-16T23:59:59'], ['#inutNewBadge', '2026-11-23T23:59:59'], ['#reinfNewBadge', '2026-11-26T23:59:59'], ['#giamNewBadge', '2026-11-26T23:59:59'], ['#mitNewBadge', '2026-11-30T23:59:59'], ['#xcNewBadge', '2026-12-09T23:59:59'], ['#benefNewBadge', '2026-12-10T23:59:59'], ['#audtribNewBadge', '2027-01-05T23:59:59'], ['#cbsestNewBadge', '2026-12-14T23:59:59']].forEach(([sel, ate]) => {
     const b = $(sel); if (b && new Date() <= new Date(ate)) b.hidden = false;
   });
   await checkLicenseGate();
@@ -7101,7 +7101,40 @@ function atribInit() {
   $('#btnAtribXlsx').addEventListener('click', () => exp('xlsx'));
 }
 
-// ---- Auditoria do SPED Fiscal: tributação do ICMS das entradas e saídas pelo RICMS/RO
+// ---- Auditoria Tributária do SPED: NCM e ICMS de cada produto, com a planilha para o cliente
+function audTribInit() {
+  const api = window.fiscocont && window.fiscocont.audtrib;
+  if (!api || !$('#btnAtSped')) return;
+  let sped = '';
+  $('#btnAtSped').addEventListener('click', async () => {
+    const r = await api.pickSped(); if (!r || r.canceled) return;
+    if (r.error) { toast(r.error, true); return; }
+    sped = r.path; $('#btnAtSped').classList.add('ok');
+    const el = $('#atSel'); el.hidden = false; el.textContent = sped.split(/[\\/]/).pop();
+    // arquivo novo: o resultado que está na tela é do anterior e não pode ser exportado por engano
+    $('#btnAtXlsx').disabled = true; $('#atFrame').hidden = true; $('#atVazio').hidden = false;
+    $('#btnAtRodar').disabled = false;
+  });
+  $('#btnAtRodar').addEventListener('click', async () => {
+    if (!sped) return;
+    overlay(true, 'Conferindo o NCM e o ICMS de cada produto…');
+    try {
+      const r = await api.analisar({ sped });
+      if (!r || r.error) { toast((r && r.error) || 'Falha na auditoria.', true); return; }
+      const fr = $('#atFrame'); fr.srcdoc = r.html; fr.hidden = false; $('#atVazio').hidden = true;
+      $('#btnAtXlsx').disabled = false;
+      const n = (x) => (x || 0).toLocaleString('pt-BR');
+      toast(`${n(r.res.produtos)} produtos auditados · ${n(r.res.ajustes)} para ajustar.`);
+    } catch (e) { toast('Falha: ' + e.message, true); } finally { overlay(false); }
+  });
+  $('#btnAtXlsx').addEventListener('click', async () => {
+    const r = await api.exportar();
+    if (!r || r.canceled) return;
+    if (r.error) toast(r.error, true); else toast('Planilha salva.');
+  });
+}
+
+// ---- DESATIVADO na 2.6.14 — Auditoria do SPED Fiscal: tributação do ICMS das entradas e saídas pelo RICMS/RO
 const AS = { sped: '', xmls: [] };
 function audSpedInit() {
   const api = window.fiscocont && window.fiscocont.audsped;
@@ -7587,7 +7620,7 @@ function initAdminModulos() {
   nsuRvsInit();
   plaInit();
   atribInit();
-  audSpedInit();
+  audTribInit();
   rtcInit();
   inutInit();
   fpInit();

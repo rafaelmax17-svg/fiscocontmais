@@ -146,6 +146,11 @@ contextBridge.exposeInMainWorld('fiscocont', {
     calcular: (o) => ipcRenderer.invoke('cbsest:calcular', o),
     exportar: (o) => ipcRenderer.invoke('cbsest:exportar', o),
   },
+  audtrib: {
+    pickSped: () => ipcRenderer.invoke('audtrib:pickSped'),
+    analisar: (o) => ipcRenderer.invoke('audtrib:analisar', o),
+    exportar: () => ipcRenderer.invoke('audtrib:exportar'),
+  },
   audsped: {
     pickSped: () => ipcRenderer.invoke('audsped:pickSped'),
     pickXmls: (o) => ipcRenderer.invoke('audsped:pickXmls', o),

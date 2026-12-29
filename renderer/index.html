@@ -248,10 +248,10 @@
         <span>Benefícios IBS/CBS</span>
         <em class="nav-new" id="benefNewBadge" hidden>NOVO</em>
       </button>
-      <button class="nav-item" data-group="fiscal" data-view="fiscal-auditsped" title="Auditoria do SPED Fiscal · tributação do ICMS das entradas e saídas pelo RICMS/RO">
+      <button class="nav-item" data-group="fiscal" data-view="fiscal-audtrib" title="Auditoria Tributária do SPED · NCM e ICMS de cada produto, com planilha para o cliente">
         <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 12.2l2.6 2.6L16 9.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>Auditoria do SPED Fiscal</span>
-        <em class="nav-new" id="audspedNewBadge" hidden>NOVO</em>
+        <span>Auditoria Tributária do SPED</span>
+        <em class="nav-new" id="audtribNewBadge" hidden>NOVO</em>
       </button>
       <button class="nav-item" data-group="fiscal" data-view="fiscal-cbsest" title="Crédito presumido de CBS sobre o estoque de 31/12/2026 · LC 214/2025, art. 381 · registro F150">
         <svg viewBox="0 0 24 24" class="ic"><path d="M4 8.5L12 4l8 4.5v7L12 20l-8-4.5z M4 8.5L12 13l8-4.5M12 13v7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M15.5 15.5h4M17.5 13.5v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
@@ -1323,7 +1323,29 @@
       <div class="view" id="view-fiscal-itens" hidden><div id="itensRaiz"></div></div>
       <div class="view" id="view-fiscal-guias" hidden><div id="gxRaiz"></div></div>
       <div class="view" id="view-fiscal-xmlcorr" hidden><div id="xcRaiz"></div></div>
-      <!-- Fiscal: Auditoria do SPED Fiscal — tributação do ICMS de entradas (NF-e) e saídas (NF-e/NFC-e) pelo RICMS/RO -->
+      <!-- Fiscal: Auditoria Tributária do SPED — NCM e ICMS de cada produto (RICMS/RO); só audita e devolve a planilha do cliente -->
+      <div class="view adm-view" id="view-fiscal-audtrib" hidden>
+        <div class="fiscal-bar adm-bar">
+          <button class="act inv-export adm-btn" id="btnAtSped">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0l-4 4m4-4l4 4M6 19h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            SPED Fiscal (.txt)
+          </button>
+          <span class="adm-sel" id="atSel" hidden></span>
+          <span class="fiscal-spacer"></span>
+          <button class="act inv-export" id="btnAtXlsx" disabled>Planilha para o cliente (Excel)</button>
+          <button class="act adm-go" id="btnAtRodar" disabled>Auditar</button>
+        </div>
+        <div class="fiscal-empty adm-empty" id="atVazio">
+          <img src="img/menu/m-fiscal-audtrib.png" alt="" style="width:72px;height:72px;border-radius:16px;margin-bottom:6px">
+          <h2>Auditoria Tributária do SPED</h2>
+          <p>Selecione o <b>SPED Fiscal</b> de uma empresa de Rondônia. O sistema confere o <b>NCM</b> e o <b>ICMS</b> de cada produto: mostra como está
+          e como deve ser na venda, com a base legal do RICMS/RO. Também aponta alíquota e CEST errados no cadastro e vendas com alíquota zerada.
+          No final, salve a <b>planilha pronta para enviar ao cliente</b>. O SPED não é alterado.</p>
+        </div>
+        <iframe id="atFrame" class="fiscal-frame" hidden></iframe>
+      </div>
+
+      <!-- DESATIVADO na 2.6.14 (pedido do Rafael, 29/12/2026): Auditoria do SPED Fiscal. Sem botão no menu; trocado pela Auditoria Tributária do SPED -->
       <div class="view adm-view" id="view-fiscal-auditsped" hidden>
         <div class="fiscal-bar adm-bar">
           <button class="act inv-export adm-btn" id="btnAsSped">

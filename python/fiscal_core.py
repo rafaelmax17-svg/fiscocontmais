@@ -3542,6 +3542,9 @@ def main(argv):
     if modo == 'credito-estoque-cbs':           # Crédito presumido de CBS sobre o estoque de 31/12/2026 (LC 214, art. 381)
         import credito_estoque_cbs as _ce
         return _ce.main_cli(argv[1:])
+    if modo == 'auditoria-tributaria':          # Auditoria Tributária do SPED (NCM e ICMS por produto, planilha do cliente)
+        import auditoria_tributaria as _atr
+        return _atr.main_cli(argv[1:])
     if modo == 'auditoria-sped':                # Auditoria do SPED Fiscal (entradas e saídas, RICMS/RO)
         import auditoria_sped as _as
         return _as.main_cli(argv[1:])
