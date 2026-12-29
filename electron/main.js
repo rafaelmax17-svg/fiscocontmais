@@ -4209,71 +4209,93 @@ ipcMain.handle('admin:atribExportar', async (_evt, { formato, nome }) => {
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
-// ---------------------------------------------------------------- Auditoria do SPED Fiscal (equipe do Fiscal; só lê)
-// Tributação do ICMS de todas as notas — entradas (NF-e) e saídas (NF-e e NFC-e) — pelo RICMS/RO: python/auditoria_sped.py.
-// Saídas sem C170 usam os itens do XML (pasta ou .zip). Excel no modelo da equipe (aba "Relatorio"), PDF e HTML animado.
-let _asUltimo = null;   // { sped, xmls, html, pdfhtml, nome }
-ipcMain.handle('audsped:pickSped', async () => {
+// ---------------------------------------------------------------- Auditoria Tributária do SPED (equipe do Fiscal; só lê) — 2.6.14
+// NCM e ICMS/RO de cada produto do SPED Fiscal, com a planilha para o cliente (python/auditoria_tributaria.py). O NCM pela
+// descrição vem da função auditoriaNcm na nuvem (descrição + NCM; nada de nome, CNPJ, IE ou fornecedor), com o limite de
+// auditorias por mês definido pelo Admin. Sem a análise (limite usado, sem internet), audita o resto e avisa.
+let _atUltimo = null;   // { json, html, nome, periodo }
+const _atErro = (e) => String((e && e.message) || e || '').replace(/^.*?(FirebaseError|functions\/[a-z-]+)[:\s]*/i, '').trim();
+ipcMain.handle('audtrib:pickSped', async () => {
   const r = await dialog.showOpenDialog(mainWindow, { title: 'Selecione o SPED Fiscal (EFD ICMS/IPI)', properties: ['openFile'],
     filters: [{ name: 'SPED Fiscal', extensions: ['txt'] }] });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
   return { path: r.filePaths[0] };
 });
-ipcMain.handle('audsped:pickXmls', async (_evt, { pasta } = {}) => {
-  const r = await dialog.showOpenDialog(mainWindow, { title: 'XMLs das notas (NF-e e NFC-e de saída) — pasta ou arquivos .zip/.xml',
-    properties: pasta ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
-    filters: pasta ? undefined : [{ name: 'XML ou ZIP', extensions: ['xml', 'zip'] }] });
-  if (r.canceled || !r.filePaths.length) return { canceled: true };
-  return { paths: r.filePaths };
+ipcMain.handle('audtrib:status', async () => {
+  try { return await auth.auditoriaNcm({ status: true }); } catch (e) { return { error: _atErro(e) }; }
 });
-ipcMain.handle('audsped:analisar', async (_evt, { sped, xmls } = {}) => {
-  if (!sped) return { error: 'Selecione o SPED Fiscal.' };
-  const stamp = Date.now();
-  const jsonOut = path.join(os.tmpdir(), `fc_as_${stamp}.json`);
-  const htmlOut = path.join(os.tmpdir(), `fc_as_${stamp}.html`);
-  const pdfOut = path.join(os.tmpdir(), `fc_as_${stamp}_pdf.html`);
+ipcMain.handle('audtrib:limite', async (_evt, { limite } = {}) => {
+  const s = auth.sessao();
+  if (!s || s.perfil !== 'admin') return { error: 'Só o Admin define o limite.' };
+  try { return await auth.auditoriaNcm({ definirLimite: Number(limite) }); } catch (e) { return { error: _atErro(e) }; }
+});
+ipcMain.handle('audtrib:analisar', async (evt, { sped } = {}) => {
+  if (!sped || !fs.existsSync(sped)) return { error: 'Selecione o SPED Fiscal.' };
+  const prog = (etapa, pct) => { try { if (!evt.sender.isDestroyed()) evt.sender.send('audtrib:progresso', { etapa, pct }); } catch (_) {} };
+  const base = path.join(os.tmpdir(), `fc_atr_${Date.now()}`);
   try {
-    const ico = path.join(os.tmpdir(), 'fc_auditsped_icone.png');
-    try { if (!fs.existsSync(ico)) fs.writeFileSync(ico, fs.readFileSync(path.join(__dirname, '..', 'renderer', 'img', 'menu', 'm-fiscal-auditsped.png'))); } catch (_) {}
-    const args = ['auditoria-sped', '--sped', sped, '--json', jsonOut, '--html', htmlOut, '--pdfhtml', pdfOut, '--icone', ico];
-    if (xmls && xmls.length) args.push('--xmls', ...xmls);
-    await runFiscal(args, jsonOut);
-    const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+    prog('Lendo o cadastro de produtos e as notas do SPED…', 4);
+    const tab = await _ncmTabela().catch(() => null);
+    await runFiscal(['auditoria-tributaria', '--fase', 'preparar', '--sped', sped, ...(tab ? ['--tabela', tab] : []), '--json', base + '_prep.json'], base + '_prep.json');
+    const prep = JSON.parse(fs.readFileSync(base + '_prep.json', 'utf-8'));
+    if (prep.erro) return { error: prep.erro };
+    const env = (prep.envio || []).filter((x) => x.d && x.d.length >= 3);
+    const analise = { feita: false, suspeitos: [], aviso: '' };
+    let sessao = null;
+    try {
+      prog('Abrindo a análise dos NCM…', 8);
+      const r = await auth.auditoriaNcm({ inicio: env.length });
+      sessao = r.sessao;
+    } catch (e) {
+      analise.aviso = `A análise dos NCM pela descrição não foi feita (${_atErro(e)}). O ICMS foi auditado pelo NCM do cadastro; só os produtos sem NCM ou com NCM inexistente foram apontados.`;
+    }
+    if (sessao) {
+      const BL = 150;
+      for (let k = 0; k < env.length; k += BL) {
+        prog(`Conferindo o NCM dos produtos ${k + 1} a ${Math.min(k + BL, env.length)} de ${env.length}…`, 10 + Math.round(75 * k / env.length));
+        let r = null, err = null;
+        for (let t = 0; t < 2 && !r; t++) {
+          try { r = await auth.auditoriaNcm({ sessao, itens: env.slice(k, k + BL) }); } catch (e) { err = e; }
+        }
+        if (!r) { analise.aviso = `A análise dos NCM parou no bloco ${k / BL + 1} (${_atErro(err)}). Os produtos seguintes foram auditados pelo NCM do cadastro.`; break; }
+        analise.suspeitos.push(...(r.itens || []));
+      }
+      analise.feita = !analise.aviso;
+    }
+    prog('Conferindo a tributação do ICMS de cada produto pelo RICMS/RO…', 88);
+    fs.writeFileSync(base + '_an.json', JSON.stringify(analise));
+    await runFiscal(['auditoria-tributaria', '--fase', 'concluir', '--entrada', base + '_prep.json', '--analise', base + '_an.json',
+      ...(tab ? ['--tabela', tab] : []), '--json', base + '.json', '--html', base + '.html'], base + '.json');
+    fs.unlink(base + '_prep.json', () => {}); fs.unlink(base + '_an.json', () => {});
+    const res = JSON.parse(fs.readFileSync(base + '.json', 'utf-8'));
     if (res.erro) return { error: res.erro };
-    const html = fs.readFileSync(htmlOut, 'utf-8');
-    if (_asUltimo) { fs.unlink(_asUltimo.html, () => {}); fs.unlink(_asUltimo.pdfhtml, () => {}); }
-    _asUltimo = { sped, xmls: xmls || [], html: htmlOut, pdfhtml: pdfOut, nome: res.empresa || '', periodo: res.periodo || '' };
-    return { ok: true, res, html };
+    const html = fs.readFileSync(base + '.html', 'utf-8');
+    if (_atUltimo) { fs.unlink(_atUltimo.json, () => {}); fs.unlink(_atUltimo.html, () => {}); }
+    const d = (res.emp && res.emp.dt_ini) || '';
+    _atUltimo = { json: base + '.json', html: base + '.html', nome: (res.emp && res.emp.nome) || 'empresa', periodo: d.length === 8 ? `${d.slice(2, 4)}-${d.slice(4)}` : '' };
+    prog('Pronto.', 100);
+    return { ok: true, html, resumo: res.resumo, aviso: res.aviso_ncm || '' };
   } catch (e) { return { error: String(e.message || e) }; }
 });
-ipcMain.handle('audsped:exportar', async (_evt, { formato } = {}) => {
-  if (!_asUltimo) return { error: 'Rode a auditoria primeiro.' };
-  const ext = formato === 'xlsx' ? 'xlsx' : formato === 'pdf' ? 'pdf' : 'html';
-  const per = String(_asUltimo.periodo || '').slice(3, 10).replace('/', '-');
-  const base = `Auditoria SPED Fiscal - ${String(_asUltimo.nome || '').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 70)}${per ? ' - ' + per : ''}`;
-  const nomes = { xlsx: 'Planilha Excel', pdf: 'PDF', html: 'Página HTML (animada)' };
-  const r = await dialog.showSaveDialog(mainWindow, { title: `Salvar ${nomes[ext]}`, defaultPath: path.join(app.getPath('documents'), `${base}.${ext}`),
+ipcMain.handle('audtrib:exportar', async (_evt, { formato } = {}) => {
+  if (!_atUltimo) return { error: 'Rode a auditoria primeiro.' };
+  const ext = formato === 'html' ? 'html' : 'xlsx';
+  const nomeArq = `Auditoria de NCM e ICMS - ${String(_atUltimo.nome).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 70)}${_atUltimo.periodo ? ' - ' + _atUltimo.periodo : ''}`;
+  const nomes = { xlsx: 'Planilha Excel', html: 'Página HTML (painel)' };
+  const r = await dialog.showSaveDialog(mainWindow, { title: `Salvar ${nomes[ext]}`, defaultPath: path.join(app.getPath('documents'), `${nomeArq}.${ext}`),
     filters: [{ name: nomes[ext], extensions: [ext] }] });
   if (r.canceled || !r.filePath) return { canceled: true };
+  const destino = r.filePath.toLowerCase().endsWith('.' + ext) ? r.filePath : `${r.filePath}.${ext}`;
   try {
-    if (ext === 'html') fs.copyFileSync(_asUltimo.html, r.filePath);
-    else if (ext === 'pdf') {
-      const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
-      try {
-        await w.loadFile(_asUltimo.pdfhtml);
-        fs.writeFileSync(r.filePath, await w.webContents.printToPDF({ landscape: true, printBackground: true, pageSize: 'A4',
-          margins: { marginType: 'custom', top: 0.4, bottom: 0.4, left: 0.35, right: 0.35 } }));
-      } finally { w.destroy(); }
-    } else {
-      const jsonOut = path.join(os.tmpdir(), `fc_asx_${Date.now()}.json`);
-      const args = ['auditoria-sped', '--sped', _asUltimo.sped, '--json', jsonOut, '--xlsx', r.filePath];
-      if (_asUltimo.xmls.length) args.push('--xmls', ..._asUltimo.xmls);
-      await runFiscal(args, jsonOut);
-      const res = JSON.parse(fs.readFileSync(jsonOut, 'utf-8')); fs.unlink(jsonOut, () => {});
+    if (ext === 'html') fs.copyFileSync(_atUltimo.html, destino);
+    else {
+      const ok = path.join(os.tmpdir(), `fc_atrx_${Date.now()}.json`);
+      await runFiscal(['auditoria-tributaria', '--fase', 'xlsx', '--entrada', _atUltimo.json, '--xlsx', destino, '--json', ok], ok);
+      const res = JSON.parse(fs.readFileSync(ok, 'utf-8')); fs.unlink(ok, () => {});
       if (res.erro) return { error: res.erro };
     }
-    shell.openPath(r.filePath);
-    return { ok: true, path: r.filePath };
+    shell.openPath(destino);
+    return { ok: true, path: destino };
   } catch (e) { return { error: String(e.message || e) }; }
 });
 

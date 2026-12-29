@@ -570,7 +570,7 @@ function switchView(name) {
   if (name === 'fiscal-dare') { $('#view-fiscal-dare').hidden = false; $('#empty').hidden = true; if (window._dareEntrar) window._dareEntrar(); return; }
   if (name === 'admin-planilhas') { $('#view-admin-planilhas').hidden = false; $('#empty').hidden = true; if (window._planEntrar) window._planEntrar(); return; }
   if (name === 'fiscal-contador') { $('#view-fiscal-contador').hidden = false; $('#empty').hidden = true; if (window._ctEntrar) window._ctEntrar(); return; }
-  if (name === 'fiscal-auditsped') { $('#view-fiscal-auditsped').hidden = false; $('#empty').hidden = true; return; }
+  if (name === 'fiscal-auditsped') { $('#view-fiscal-auditsped').hidden = false; $('#empty').hidden = true; if (window._atEntrar) window._atEntrar(); return; }
   if (name === 'fiscal-cbsest') { $('#view-fiscal-cbsest').hidden = false; $('#empty').hidden = true; return; }
   if (name === 'fiscal-benef') { $('#view-fiscal-benef').hidden = false; $('#empty').hidden = true; if (window._bfEntrar) window._bfEntrar(); return; }
   if (name === 'fiscal-xmlcorr') { $('#view-fiscal-xmlcorr').hidden = false; $('#empty').hidden = true; if (window._xcEntrar) window._xcEntrar(); return; }
@@ -4341,7 +4341,7 @@ function applyRole(role, modulos) {
     const ok = new Set(MODULOS);
     $$('.nav .nav-item[data-view]').forEach((b) => {
       const exclusivo = ['admin-usuarios', 'admin-lic', 'admin-integra'].includes(b.dataset.view);
-      const sempre = ['manual-fiscal', 'fiscal-ncm', 'fiscal-itens'].includes(b.dataset.view) && !hideFiscal;     // manual, consulta de NCM e Análise de Itens valem para todo o Fiscal
+      const sempre = ['manual-fiscal', 'fiscal-ncm', 'fiscal-itens', 'fiscal-auditsped'].includes(b.dataset.view) && !hideFiscal;     // manual, consulta de NCM, Análise de Itens e Auditoria Tributária valem para todo o Fiscal
       b.classList.toggle('role-hidden', exclusivo || (!sempre && !ok.has(b.dataset.view)));
     });
     // cada título do menu só aparece se algum item logo abaixo dele estiver liberado
@@ -7101,55 +7101,6 @@ function atribInit() {
   $('#btnAtribXlsx').addEventListener('click', () => exp('xlsx'));
 }
 
-// ---- Auditoria do SPED Fiscal: tributação do ICMS das entradas e saídas pelo RICMS/RO
-const AS = { sped: '', xmls: [] };
-function audSpedInit() {
-  const api = window.fiscocont && window.fiscocont.audsped;
-  if (!api || !$('#btnAsSped')) return;
-  const sel = () => {
-    const el = $('#asSel'); el.hidden = !AS.sped && !AS.xmls.length;
-    el.innerHTML = [AS.sped ? `<span>SPED · ${esc(AS.sped.split(/[\\/]/).pop())}</span>` : '',
-      AS.xmls.length ? `<span>XMLs · ${AS.xmls.length === 1 ? esc(AS.xmls[0].split(/[\\/]/).pop()) : AS.xmls.length + ' itens'}</span>` : ''].join(' ');
-    $('#btnAsRodar').disabled = !AS.sped;
-  };
-  $('#btnAsSped').addEventListener('click', async () => {
-    const r = await api.pickSped(); if (!r || r.canceled || !r.path) return;
-    AS.sped = r.path; $('#btnAsSped').classList.add('ok'); sel();
-  });
-  const xml = async (pasta) => {
-    const r = await api.pickXmls({ pasta }); if (!r || r.canceled || !r.paths) return;
-    AS.xmls = r.paths; $('#btnAsXmlPasta').classList.toggle('ok', pasta); $('#btnAsXmlArq').classList.toggle('ok', !pasta); sel();
-  };
-  $('#btnAsXmlPasta').addEventListener('click', () => xml(true));
-  $('#btnAsXmlArq').addEventListener('click', () => xml(false));
-  $('#btnAsRodar').addEventListener('click', async () => {
-    if (!AS.sped) return;
-    overlay(true, 'Auditando a tributação de cada item das entradas e das saídas…');
-    try {
-      const r = await api.analisar({ sped: AS.sped, xmls: AS.xmls });
-      overlay(false);
-      if (!r || r.error) { toast((r && r.error) || 'Falha na auditoria.', true); return; }
-      $('#asVazio').hidden = true;
-      const fr = $('#asFrame'); fr.hidden = false; fr.srcdoc = r.html;
-      ['#btnAsXlsx', '#btnAsPdf', '#btnAsHtml'].forEach((b) => { $(b).disabled = false; });
-      const x = r.res.resultado || {};
-      toast(`${(r.res.itens || 0).toLocaleString('pt-BR')} itens auditados · ${x.Divergente || 0} divergente(s) · ${x['Atenção'] || 0} em atenção`
-        + (r.res.sem_itens ? ` · ${r.res.sem_itens} nota(s) de saída sem itens (faltam os XMLs)` : ''));
-    } catch (e) { overlay(false); toast('Falha: ' + e.message, true); }
-  });
-  const exp = async (formato) => {
-    if (formato !== 'html') overlay(true, formato === 'xlsx' ? 'Montando o Excel…' : 'Gerando o PDF…');
-    const r = await api.exportar({ formato });
-    overlay(false);
-    if (!r || r.canceled) return;
-    if (r.error) { toast(r.error, true); return; }
-    toast(formato === 'xlsx' ? 'Excel salvo.' : formato === 'pdf' ? 'PDF salvo.' : 'HTML salvo.');
-  };
-  $('#btnAsXlsx').addEventListener('click', () => exp('xlsx'));
-  $('#btnAsPdf').addEventListener('click', () => exp('pdf'));
-  $('#btnAsHtml').addEventListener('click', () => exp('html'));
-}
-
 // ---- Planejamento Tributário · hoje × Reforma (só Admin)
 function plaInit() {
   const adm = window.fiscocont && window.fiscocont.admin;
@@ -7587,7 +7538,6 @@ function initAdminModulos() {
   nsuRvsInit();
   plaInit();
   atribInit();
-  audSpedInit();
   rtcInit();
   inutInit();
   fpInit();

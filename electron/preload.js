@@ -146,11 +146,13 @@ contextBridge.exposeInMainWorld('fiscocont', {
     calcular: (o) => ipcRenderer.invoke('cbsest:calcular', o),
     exportar: (o) => ipcRenderer.invoke('cbsest:exportar', o),
   },
-  audsped: {
-    pickSped: () => ipcRenderer.invoke('audsped:pickSped'),
-    pickXmls: (o) => ipcRenderer.invoke('audsped:pickXmls', o),
-    analisar: (o) => ipcRenderer.invoke('audsped:analisar', o),
-    exportar: (o) => ipcRenderer.invoke('audsped:exportar', o),
+  audtrib: {
+    pickSped: () => ipcRenderer.invoke('audtrib:pickSped'),
+    analisar: (o) => ipcRenderer.invoke('audtrib:analisar', o),
+    exportar: (o) => ipcRenderer.invoke('audtrib:exportar', o),
+    status: () => ipcRenderer.invoke('audtrib:status'),
+    limite: (n) => ipcRenderer.invoke('audtrib:limite', { limite: n }),
+    onProgresso: (cb) => { const f = (_e, t) => cb(t); ipcRenderer.on('audtrib:progresso', f); return () => ipcRenderer.removeListener('audtrib:progresso', f); },
   },
   benef: {
     escolher: (modo) => ipcRenderer.invoke('benef:escolher', modo),

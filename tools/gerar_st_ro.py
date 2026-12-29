@@ -93,6 +93,17 @@ def gerar(texto, versao):
             ncms = []
             for x in L[lo:hi + 1]:
                 if SKIP.search(x):
+                    # linha da célula com "(NR dada pelo Dec. …": o texto é pulado, mas a coluna do NCM logo depois do CEST
+                    # vale (antes ficavam sem NCM: 20.025.00 higiene bucal, 20.058.00 escovas de dentes…)
+                    mc = CEST.search(x)
+                    if not mc:
+                        continue
+                    col = x[mc.end():].split('%')[0]
+                    col = re.sub(r'\s\d{1,3}(,\d+)?\s*$', ' ', col)
+                    for m in NCM.finditer(col):
+                        v = m.group(1).replace('.', '')
+                        if 4 <= len(v) <= 8 and '.' in m.group(1):
+                            ncms.append(v)
                     continue
                 # o nº do item na 1ª coluna ("44.21", "4.0") não é NCM; nem número do texto ("superior a 1000 cm³")
                 x2 = re.sub(r'^\s{0,10}\d{1,3}(?:\.\d{1,2})?(?=\s{2,})', ' ', CEST.sub(' ', x))
