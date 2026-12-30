@@ -1,0 +1,5 @@
+{
+  "functions": [
+    { "source": "functions-fiscoaudit", "codebase": "fiscoaudit", "runtime": "nodejs22", "ignore": ["node_modules", ".git", "*.log"] }
+  ]
+}

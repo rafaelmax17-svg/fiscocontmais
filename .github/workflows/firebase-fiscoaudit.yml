@@ -1,0 +1,54 @@
+name: Publicar servidor do FiscoAudit PRO+
+
+# Publica SÓ as funções do FiscoAudit PRO+ (functions-fiscoaudit/, codebase "fiscoaudit").
+# Não publica as funções nem as Regras do Firestore do FiscoCont+ (essas são do firebase.yml).
+on:
+  push:
+    branches: [main]
+    paths: ['functions-fiscoaudit/**', 'firebase.fiscoaudit.json', '.github/workflows/firebase-fiscoaudit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Dependências das funções
+        working-directory: functions-fiscoaudit
+        run: npm ci --no-audit --no-fund
+
+      - name: Credencial do Firebase
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA" ]; then echo "::error::Segredo FIREBASE_SERVICE_ACCOUNT não configurado."; exit 1; fi
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+
+      - name: Publicar só o FiscoAudit
+        shell: bash
+        run: |
+          set +e
+          npx --yes firebase-tools@15 deploy --config firebase.fiscoaudit.json --only functions:fiscoaudit --project fiscocontmais --non-interactive --force 2>&1 | tee deploy.log
+          st=${PIPESTATUS[0]}
+          if [ "$st" != "0" ]; then
+            msg=$(grep -iE "error|denied|permission|failed|billing|forbidden|403|unable" deploy.log | grep -v "^npm" | tail -25 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Falha ao publicar o FiscoAudit::${msg:0:3800}"
+          fi
+          exit $st
+
+      - name: Apagar a credencial
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
