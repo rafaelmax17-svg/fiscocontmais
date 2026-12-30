@@ -39,7 +39,7 @@ function lancar(opc, aoEvento) {
   if (!m) return Promise.reject(new Error('Período inválido.'));
   const itens = montarItens(opc.itens || []);
   if (!itens.length) return Promise.reject(new Error('Nenhum DARE para lançar.'));
-  const cfg = { itens, competencia: `${MES[+m[2] - 1]}/${m[1]}`, palavras: palavras(opc.empresa), teste: !!opc.teste, ignorarEmpresa: !!opc.ignorarEmpresa, pastaErro: opc.pastaErro || '' };
+  const cfg = { itens, competencia: `${MES[+m[2] - 1]}/${m[1]}`, mm: m[2], ano: m[1], palavras: palavras(opc.empresa), teste: !!opc.teste, ignorarEmpresa: !!opc.ignorarEmpresa, pastaErro: opc.pastaErro || '' };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc_dom_'));
   const ps1 = path.join(dir, 'dominio_robo.ps1'), ent = path.join(dir, 'entrada.json');
   const src = fs.readFileSync(path.join(__dirname, 'dominio_robo.ps1'), 'utf-8').replace(/^﻿/, '');

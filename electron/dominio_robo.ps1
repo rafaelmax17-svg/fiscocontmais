@@ -385,9 +385,43 @@ if (-not (Tem $tela 'Novo')) {
   Ev @{ tipo = 'erro'; erro = 'A tela de lançamentos está com um registro em edição. Grave ou cancele esse registro no Domínio e tente de novo.'; tela = $tela }
   exit 2
 }
-if ($cfg.competencia -and -not (Tem $tela $cfg.competencia)) {
-  Ev @{ tipo = 'erro'; erro = "O Domínio não está na competência $($cfg.competencia). Troque a competência no Domínio e tente de novo."; tela = $tela; motivo = 'competencia' }
-  exit 2
+# Competência na tela (ex.: "Dez/2026"). O OCR troca a barra por 1/7 e o Z por 2 ("Dez12026", "De2/2026"); aceita também o mês
+# por extenso ("Dezembro/2026") e o número logo depois de "Competência" ("Competência: 12/2026"). Sem achar, lê de novo em outra escala.
+$MESES = @('JANEIRO', 'FEVEREIRO', 'MARCO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO')
+function PadraoLetras([string]$s) {
+  $o = ''
+  foreach ($c in (Norm $s).ToCharArray()) {
+    $o += switch ($c) { 'Z' { '[Z2]' } '2' { '[Z2]' } 'E' { '[E3]' } 'A' { '[A4]' } 'G' { '[G6]' } 'T' { '[T7]' } 'U' { '[UV]' } 'V' { '[UV]' } default { [regex]::Escape([string]$c) } }
+  }
+  return $o
+}
+function TemCompetencia([string]$tela) {
+  if (-not $cfg.competencia) { return $true }
+  if (Tem $tela $cfg.competencia) { return $true }
+  $mm = [string]$cfg.mm; $ano = [string]$cfg.ano
+  if (-not $mm -or -not $ano) { return $false }
+  $cano = Norm $ano
+  $sep = '[17]?'
+  $abrev = PadraoLetras (($cfg.competencia -split '/')[0])
+  $ext = PadraoLetras $MESES[[int]$mm - 1]
+  $num = Norm $mm
+  foreach ($ln in ($tela -split "`n")) {
+    $n = Norm $ln
+    if ([regex]::IsMatch($n, '(' + $ext + '|' + $abrev + ')' + $sep + [regex]::Escape($cano))) { return $true }
+    if ([regex]::IsMatch($n, (Norm 'COMPET') + '[A-Z0-9]{0,8}?' + [regex]::Escape($num) + $sep + [regex]::Escape($cano))) { return $true }
+  }
+  return $false
+}
+if (-not (TemCompetencia $tela)) {
+  $outra = if ($script:ultimaEscala -ge 3) { 2 } else { 3 }
+  $tela2 = LerTela $script:dom.principal $outra
+  if ($script:dom.tela -ne $script:dom.principal) { $tela2 = $tela2 + "`n" + (LerTela $script:dom.tela $outra) }
+  if (TemCompetencia $tela2) { $tela = $tela + "`n" + $tela2 }
+  else {
+    $img = GuardaErro ($tela + "`n----- releitura -----`n" + $tela2)
+    Ev @{ tipo = 'erro'; erro = "O Domínio não está na competência $($cfg.competencia). Troque a competência no Domínio e tente de novo."; tela = $tela; motivo = 'competencia'; imagem = $img }
+    exit 2
+  }
 }
 if (-not $cfg.ignorarEmpresa -and $cfg.palavras) {
   $ok = $false
